@@ -1,0 +1,14 @@
+{
+  "dataset-01-of-02.zip": {
+    "sha256": "0d42d475e7866e8cbfd423a23fbe42666de6b520f300b916121e88824cf1fdc4",
+    "size": 1124868837
+  },
+  "dataset-02-of-02.zip": {
+    "sha256": "6123cc4a7c37cc46e1d125861271d1b9432be8a0ec0cbcf8324c7b6966d99140",
+    "size": 1124868617
+  },
+  "wardrobe.npz": {
+    "sha256": "8229787c4ca3ca3976821c4d8dc21be1adb1e39211fbd67e7db8ac9f632326bb",
+    "size": 115884106
+  }
+}

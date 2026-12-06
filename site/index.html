@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#faf9f5">
+  <link rel="icon" type="image/png" href="logo.png?v=2">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-bold.css">
+  <link rel="stylesheet" href="style.css">
+  <title>asoul_vision · 数据集</title>
+</head>
+<body>
+  <aside aria-label="图集导航">
+    <div class="links">
+      <img src="logo.png?v=2" width="52" height="52" alt="asoul_vision">
+      <a href="https://github.com/urlyy/asoul_vision/releases" target="_blank">下载 <span aria-hidden="true">↗</span></a>
+    </div>
+    <nav aria-label="人物与服装目录">
+      <a class="home" href="#home">项目介绍</a>
+      <a class="home" href="#dataset">数据集说明</a>
+      <div id="outline"></div>
+    </nav>
+  </aside>
+  <main id="content" aria-live="polite"></main>
+  <template id="project-intro">
+    <article class="project-intro">
+      <div class="project-hero">
+        <header>
+          <h1>asoul_vision</h1>
+          <p>打开识别后，成员名和衣名就显示在屏幕上的应援色边框里。</p>
+          <table class="project-platforms">
+            <thead><tr><th scope="col">操作系统</th><th scope="col">状态</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Windows</th><td class="platform-ready"><span aria-hidden="true">✓</span> 已支持</td></tr>
+              <tr><th scope="row">Linux</th><td><span aria-hidden="true">○</span> 待适配</td></tr>
+              <tr><th scope="row">macOS</th><td><span aria-hidden="true">○</span> 待适配</td></tr>
+            </tbody>
+          </table>
+        </header>
+        <figure class="project-example">
+          <div class="project-frame">
+            <img src="media/scene-1.webp" width="1040" height="585" alt="直播中同屏出现的五位成员">
+            <div class="example-box" style="--x:0.48%;--y:41.88%;--w:21.92%;--h:58.12%;--line:#7252c0"><span>思诺 · 出道</span></div>
+            <div class="example-box" style="--x:21.35%;--y:44.44%;--w:19.90%;--h:55.56%;--line:#576690"><span>乃琳 · 水蜜桃-黑</span></div>
+            <div class="example-box" style="--x:39.33%;--y:48.55%;--w:18.46%;--h:51.45%;--line:#e799b0"><span>嘉然 · 衣服未知</span></div>
+            <div class="example-box" style="--x:58.75%;--y:48.89%;--w:18.85%;--h:50.77%;--line:#db7d74"><span>贝拉 · 滑板-蓝</span></div>
+            <div class="example-box" style="--x:76.15%;--y:52.31%;--w:18.75%;--h:47.69%;--line:#c93773"><span>心宜 · 出道-无外套</span></div>
+          </div>
+          <figcaption>识别示例</figcaption>
+        </figure>
+      </div>
+      <div class="project-guide">
+        <section><h2>安装</h2><p>下载对应操作系统的安装包。第一次使用需要联网下载推理依赖。</p></section>
+        <section><h2>使用</h2><p>选好显示器，勾选「开启识别」。最小化设置窗口后，识别会继续运行。</p></section>
+      </div>
+    </article>
+  </template>
+  <script src="gallery.js"></script>
+</body>
+</html>

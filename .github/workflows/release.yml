@@ -1,0 +1,84 @@
+name: Windows release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 65
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      PYTHONUTF8: '1'
+      ZV_CPU: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Verify release inputs
+        run: uv run --no-sync python tools/release_inputs.py $env:RELEASE_TAG
+      - name: Retrieve pinned pretrained weights
+        run: uv run --no-sync python -m src fetch
+      - name: Test dataset and recognition
+        run: uv run --no-sync python -m unittest discover -s tests -v
+      - name: Freeze the recognition service
+        run: uv run --no-sync python tools/bundle.py
+      - run: desktop/bundle/python.exe -m py_compile desktop/bundle/desktop_bootstrap.py
+      - name: Install Rust
+        run: rustup toolchain install 1.92.0 --profile minimal
+      - name: Compile Windows installer
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw "TAURI_SIGNING_PRIVATE_KEY is required" }
+          $version = (Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:RELEASE_TAG -ne "v$version") { throw "Release tag and app version must match" }
+          $config = Join-Path $env:RUNNER_TEMP 'tauri-updater.json'
+          '{"bundle":{"createUpdaterArtifacts":true}}' | Set-Content -LiteralPath $config
+          npx --yes --package=@tauri-apps/cli@2.13.0 -- tauri build --bundles nsis --config $config
+          if ($LASTEXITCODE -ne 0) { throw "Signed build failed" }
+      - name: Verify and publish
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem desktop/target/release/bundle/nsis/*.exe)
+          if ($exe.Count -ne 1) { throw "Expected one NSIS installer" }
+          $assetName = $exe[0].Name -replace '[^a-zA-Z0-9._-]+', '.'
+          $assetPath = Join-Path $env:RUNNER_TEMP $assetName
+          Copy-Item -LiteralPath $exe[0].FullName -Destination $assetPath
+          $signature = Get-Content -LiteralPath "$($exe[0].FullName).sig" -Raw -ErrorAction Stop
+          if ([string]::IsNullOrWhiteSpace($signature)) { throw "Missing updater signature" }
+          $signaturePath = "$assetPath.sig"
+          [IO.File]::WriteAllText($signaturePath, $signature.Trim())
+          $manifestPath = Join-Path $env:RUNNER_TEMP 'latest.json'
+          $version = (Get-Content desktop/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $manifest = @{
+            version = $version
+            platforms = @{
+              'windows-x86_64' = @{
+                signature = $signature.Trim()
+                url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG/$assetName"
+              }
+            }
+          }
+          [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5))
+          $inputs = Get-Content release-assets.json -Raw | ConvertFrom-Json -AsHashtable
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $assetPath).Hash.ToLowerInvariant()
+          $lines = @("$hash  $assetName") + @($inputs.Keys | Sort-Object | ForEach-Object { "$($inputs[$_].sha256)  $_" })
+          [IO.File]::WriteAllLines("SHA256SUMS.txt",$lines)
+          gh release upload $env:RELEASE_TAG $assetPath $signaturePath $manifestPath SHA256SUMS.txt --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Upload failed" }
+          gh release edit $env:RELEASE_TAG --draft=false --latest

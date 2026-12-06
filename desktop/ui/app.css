@@ -1,0 +1,14 @@
+:root {
+  color: #202020;
+  background: #fff;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+
+main { padding: 18px 16px; }
+body { margin: 0; }
+.settings { display: flex; align-items: center; gap: 16px; }
+label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+select { flex: 1; min-width: 0; padding: 4px 6px; background: #fff; color: #202020; border: 1px solid #b9b9b9; font: inherit; }
+input { accent-color: #222; margin: 0; width: 16px; height: 16px; }
+p { margin: 8px 0 0; color: #9a2020; overflow-wrap: anywhere; }
+#update { margin-top: 10px; padding: 4px 8px; font: inherit; }

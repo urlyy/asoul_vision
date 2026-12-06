@@ -1,0 +1,14 @@
+{
+  "person.onnx": {
+    "url": "https://huggingface.co/deepghs/anime_person_detection/resolve/e39c744c22432ad01f91dd254fe2b02c8d878b8c/person_detect_v1.1_n/model.onnx",
+    "sha256": "6fcdfc6af18b3a26aca62aad0e00faffbeea23413abf868808d2d98d399999c9"
+  },
+  "dinov2-small.onnx": {
+    "url": "https://huggingface.co/Xenova/dinov2-small/resolve/c2bb04a51fab207c420665f1946016107bffc701/onnx/model.onnx",
+    "sha256": "83141175ec78b4ff9a2bb58a4c7c264ba0054d1c2e122e5a8114b79a8d4179ea"
+  },
+  "ccip-caformer24-feature.onnx": {
+    "url": "https://huggingface.co/deepghs/ccip_onnx/resolve/eb2acdd29af1703388d3d0c04221add322bc9110/ccip-caformer-24-randaug-pruned/model_feat.onnx",
+    "sha256": "4ea118d16496274f4f6e08d3afc768cc592389e8f7f32f8732ce2215c228ac5f"
+  }
+}

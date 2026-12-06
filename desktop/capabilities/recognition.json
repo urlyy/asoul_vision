@@ -1,0 +1,6 @@
+{
+  "identifier": "recognition",
+  "description": "Receive recognition status and overlay frames from the desktop host.",
+  "windows": ["main", "overlay"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

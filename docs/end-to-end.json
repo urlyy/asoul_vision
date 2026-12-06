@@ -1,0 +1,12 @@
+{
+  "images": 932,
+  "annotated": 1366,
+  "detected": 1472,
+  "visible": 1351,
+  "matched": 1352,
+  "member_correct": 1296,
+  "known": 1055,
+  "known_joint_correct": 669,
+  "unknown": 311,
+  "unknown_wrong_name": 17
+}

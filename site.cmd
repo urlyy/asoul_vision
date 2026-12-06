@@ -1,0 +1,1 @@
+ uv run --locked --no-sync python -m http.server 4173 --bind 127.0.0.1 --directory site
