@@ -12,7 +12,7 @@ def build_plates(dataset,destination,by):
     def make(job):
         outfit,index,items=job
         rows=(len(items)+COLUMNS-1)//COLUMNS
-        sheet=Image.new("RGB",(COLUMNS*WIDTH,rows*HEIGHT),"white")
+        sheet=Image.new("RGBA",(COLUMNS*WIDTH,rows*HEIGHT))
         for j,(row,person) in enumerate(items):
             with Image.open(dataset/row["image"]) as f:
                 image=ImageOps.exif_transpose(f).crop(person["box"]).convert("RGBA")
@@ -21,7 +21,7 @@ def build_plates(dataset,destination,by):
             image.thumbnail((WIDTH-6,HEIGHT-6),Image.Resampling.LANCZOS)
             x=(j%COLUMNS)*WIDTH+(WIDTH-image.width)//2
             y=(j//COLUMNS)*HEIGHT+(HEIGHT-image.height)//2
-            sheet.paste(image,(x,y),image)
+            sheet.alpha_composite(image,(x,y))
         sheet.save(destination/f"{outfit}-{index}.webp",quality=83,method=4)
     jobs=[(outfit,i//CAPACITY,items[i:i+CAPACITY]) for outfit,items in sorted(by.items())
           for i in range(0,len(items),CAPACITY)]

@@ -2,7 +2,7 @@ name: Dataset gallery
 on:
   push:
     branches: [main]
-    paths: ['site/**', '.github/workflows/pages.yml']
+    paths: ['site/**', 'tools/build_site.py', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -23,9 +23,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - run: python3 tools/build_site.py dist/site
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: dist/site
       - id: publish
         uses: actions/deploy-pages@v4
 

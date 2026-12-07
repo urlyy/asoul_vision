@@ -17,6 +17,7 @@ def main():
         sub.add_argument("--cache",type=Path,default=ROOT/".private/features")
         sub.add_argument("--snapshot",type=Path,default=ROOT/".private/evaluation.npz")
         if name=="train":
+            sub.add_argument("--augment", action="store_true")
             sub.add_argument("--production",action="store_true",help="Enroll all approved data after calibration")
     worker_command=commands.add_parser("worker",help="JSON screen stream over stdin/stdout")
     worker_command.add_argument("--snapshot",type=Path)
@@ -79,7 +80,7 @@ def main():
         print(json.dumps(Pipeline(a.snapshot).predict(rgb(a.image)),ensure_ascii=False))
     elif a.command=="train":
         from .experiment import train
-        train(a.dataset,a.cache,a.snapshot,a.production)
+        train(a.dataset,a.cache,a.snapshot,a.production,augment=a.augment)
     else:
         from .experiment import evaluate
         print(json.dumps(evaluate(a.dataset,a.cache,a.snapshot),ensure_ascii=False,indent=2))

@@ -1,6 +1,7 @@
 """First-run setup for the Windows desktop recognition worker."""
 import ctypes
 import hashlib
+import json
 import msvcrt
 import os
 from pathlib import Path
@@ -65,8 +66,19 @@ def worker_env(mode):
 
 
 def main():
-    mode = "gpu" if cuda_available() else "cpu"
+    requested = os.environ.get("ZV_DEVICE", "auto")
+    has_cuda = requested != "cpu" and cuda_available()
+    if requested == "gpu" and not has_cuda:
+        raise RuntimeError("CUDA GPU 不可用，请选择自动或 CPU。")
+    mode = "gpu" if has_cuda else "cpu"
+    if sys.argv[1:] == ["worker"]:
+        print(json.dumps({"status": "dependencies"}), flush=True)
     interpreter = prepare(mode)
+    if sys.argv[1:] == ["worker"]:
+        env = worker_env(mode)
+        if mode == "gpu":
+            env["ZV_WORKER_CUDA_PROBE"] = "1"
+        return run([interpreter, "-u", "-m", "src", "worker"], env=env).returncode
     if mode == "gpu":
         result = run([interpreter, "-m", "src", "predict", ROOT / "probe.webp"],
                      env=worker_env(mode), stdout=subprocess.DEVNULL)
@@ -81,6 +93,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
-        import json
         print(json.dumps({"error": str(exc)}), flush=True)
         sys.exit(1)

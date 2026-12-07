@@ -21,7 +21,7 @@ def whiten_outfits(features, model):
 
 
 def outfit_scores(vectors, member, model):
-    keep = model["ref_members"] == member
+    keep = np.ones(len(model["ref_members"]), dtype=bool) if member is None else model["ref_members"] == member
     refs, labels = model["refs"][keep], model["ref_labels"][keep]
     classes = np.unique(labels)
     if not len(classes):
@@ -83,3 +83,9 @@ def predict_features(identity, garments, model, palettes=None):
         result[index] = person
     return result
 
+
+def independent_outfits(features, model):
+    classes, values = outfit_scores(features, None, model)
+    labels, scores, gaps = match(values, classes)
+    accepted = scores + float(model.get("independent_gap_weight", 1.0)) * gaps >= float(model["independent_threshold"])
+    return labels, accepted

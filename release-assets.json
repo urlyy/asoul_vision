@@ -7,6 +7,10 @@
     "sha256": "6123cc4a7c37cc46e1d125861271d1b9432be8a0ec0cbcf8324c7b6966d99140",
     "size": 1124868617
   },
+  "outfits.onnx": {
+    "sha256": "9fbbac2c2bfbdf1c4f55008d56f538c150445889e9b0eba746484e9f067797e5",
+    "size": 13593182
+  },
   "wardrobe.npz": {
     "sha256": "8229787c4ca3ca3976821c4d8dc21be1adb1e39211fbd67e7db8ac9f632326bb",
     "size": 115884106

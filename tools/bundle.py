@@ -1,4 +1,5 @@
 """Assemble the desktop app's first-run bootstrap and pinned requirements."""
+import json
 import shutil
 import subprocess
 import sys
@@ -25,7 +26,12 @@ shutil.copytree(root / "src", bundle / "src", ignore=shutil.ignore_patterns("__p
 shutil.copytree(root / "models", bundle / "models")
 shutil.copy2(root / "site/media/scene-1.webp", bundle / "probe.webp")
 (bundle / "dataset").mkdir()
-shutil.copy2(root / "dataset/outfits.json", bundle / "dataset/outfits.json")
+outfits = json.loads((root / "dataset/outfits.json").read_text("utf8"))
+gallery = json.loads((root / "site/media/catalog.json").read_text("utf8"))
+names = {item["id"]: item["name"] for item in gallery["outfits"]}
+for item in outfits:
+    item["name"] = names.get(item["id"], item["name"])
+(bundle / "dataset/outfits.json").write_text(json.dumps(outfits,ensure_ascii=False,indent=2)+"\n",encoding="utf8")
 for mode in ("gpu", "cpu"):
     with (bundle / f"requirements-{mode}.txt").open("wb") as out:
         subprocess.run(["uv", "export", "--locked", "--no-default-groups", "--group", mode,

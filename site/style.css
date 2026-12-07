@@ -141,10 +141,8 @@ main { min-width: 0; overflow-y: auto; padding: clamp(18px, 4vw, 70px); }
 .project-platforms td.platform-ready { color: #226842; font-weight: 700; }
 .project-platforms td span { display: inline-block; width: 1.1em; }
 .project-example { margin: 0; min-width: 0; }
-.project-frame { position: relative; overflow: hidden; border-radius: 13px; box-shadow: 0 12px 35px #31202219; container-type: inline-size; }
+.project-frame { overflow: hidden; border-radius: 13px; background: var(--divider); box-shadow: 0 12px 35px #31202219; }
 .project-frame img { display: block; width: 100%; height: auto; }
-.example-box { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); border: 1.5px solid var(--line); color: white; }
-.example-box span { display: block; padding: 2px; font-size: clamp(5px, 1.65cqw, 16px); line-height: 1.2; text-shadow: 0 1px 2px #000, 0 0 3px #000; overflow-wrap: anywhere; }
 .project-example figcaption { margin-top: 8px; color: var(--muted); font-size: 13px; text-align: right; }
 .project-guide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(18px, 4vw, 64px); margin-top: clamp(26px, 5vh, 56px); border-top: 1px solid var(--divider); padding-top: 24px; }
 @media (max-width: 860px) {
@@ -212,8 +210,13 @@ main { min-width: 0; overflow-y: auto; padding: clamp(18px, 4vw, 70px); }
   background: var(--theme);
 }
 
-.chart-members button:hover,
 .chart-members button:focus-visible { background: color-mix(in srgb, var(--theme) 14%, white); }
+
+/* 触屏上 :hover 会粘在刚点过的按钮上，和「当前成员」的样式混在一起，
+   所以只在真正带悬停的指针设备上启用悬停反馈。 */
+@media (hover: hover) {
+  .chart-members button:hover { background: color-mix(in srgb, var(--theme) 14%, white); }
+}
 
 .chart-members button[aria-current="true"] {
   border-color: color-mix(in srgb, var(--theme) 40%, white);
@@ -284,6 +287,7 @@ main { min-width: 0; overflow-y: auto; padding: clamp(18px, 4vw, 70px); }
   border: 0;
   background: transparent;
   cursor: pointer;
+  text-decoration: none;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -338,6 +342,18 @@ main { min-width: 0; overflow-y: auto; padding: clamp(18px, 4vw, 70px); }
   pointer-events: none;
 }
 
+.chart-tooltip small {
+  display: block;
+  color: var(--coral);
+  font-size: .9em;
+  text-align: center;
+}
+
+/* 触屏上柱状图不跳转，只显示数值，所以不提示「点击跳转」。 */
+@media (hover: none), (pointer: coarse) {
+  .chart-tooltip small { display: none; }
+}
+
 .photos {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
@@ -358,11 +374,55 @@ main { min-width: 0; overflow-y: auto; padding: clamp(18px, 4vw, 70px); }
   width: 100%;
   aspect-ratio: 208 / 256;
   background-repeat: no-repeat;
-  background-color: white;
+  background-color: transparent;
 }
 
 .gallery-view { padding: 16px; }
 .loading-error { color: #914020; }
+
+@media (min-width: 1200px) {
+  body {
+    grid-template-columns: clamp(230px, 16.5vw, 305px) minmax(0, 1fr);
+    font-size: 18.75px;
+  }
+
+  .links { min-height: 100px; padding: 15px 21px; gap: 11px; }
+  .links img { width: 65px; height: 65px; }
+  .links a { padding: 9px 12px; font-size: 15px; }
+  .links a span { font-size: 16px; }
+  nav { padding: 25px 16px 30px; }
+  .home, summary { padding: 11px 15px; }
+  .outfits a { padding: 9px 15px 9px 10px; font-size: 16px; }
+  .outline-count { font-size: 15px; }
+  main { padding: clamp(30px, 3.45vw, 88px); }
+
+  .project-intro, .intro { max-width: 2100px; }
+  .project-hero { gap: clamp(30px, 3.6vw, 105px); }
+  .project-intro h1 { font-size: clamp(44px, 3.8vw, 105px); margin-bottom: 22px; }
+  .project-intro h2 { font-size: clamp(24px, 1.45vw, 37.5px); }
+  .project-intro p { font-size: clamp(18px, 1.05vw, 26px); }
+  .project-platforms { max-width: clamp(350px, 20vw, 538px); font-size: clamp(16px, .84vw, 21px); }
+  .project-frame { border-radius: 16px; }
+  .project-example figcaption { font-size: 16px; }
+  .project-guide { margin-top: clamp(33px, 5.5vh, 70px); padding-top: 30px; }
+
+  .intro h1 { font-size: clamp(50px, 5.45vw, 100px); }
+  .intro p { margin-top: 20px; font-size: clamp(21px, 2.2vw, 39px); }
+  .chart { --plot-height: clamp(280px, 37vh, 512px); font-size: 15px; }
+  .chart-header { margin-bottom: 26px; }
+  .chart-members button { padding: 6px 10px; }
+  .chart-frame { grid-template-columns: 46px minmax(0, 1fr); }
+  .chart-viewport::-webkit-scrollbar { height: 18px; }
+  .chart-bar { flex-basis: 30px; }
+  .chart-bar.member-start { margin-left: 16px; }
+  .bar-fill { width: 16px; }
+  .bar-label { font-size: 14px; }
+  .chart-tooltip { font-size: 15px; }
+
+  .gallery-view { padding: 20px; }
+  .photos { grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 15px; }
+  .photo-card figcaption { font-size: 15px; }
+}
 
 @media (max-width: 630px) {
   body { grid-template-columns: 116px minmax(0, 1fr); }

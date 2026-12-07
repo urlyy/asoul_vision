@@ -18,11 +18,9 @@ use tauri_plugin_updater::UpdaterExt;
 
 #[link(name = "user32")]
 unsafe extern "system" {
-    fn SetWindowDisplayAffinity(window: *mut c_void, affinity: u32) -> i32;
     fn SetPropW(window: *mut c_void, name: *const u16, value: *mut c_void) -> i32;
 }
 
-const EXCLUDE_FROM_CAPTURE: u32 = 0x11;
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 const FRAME: &str = "recognition-frame";
 const ERROR: &str = "recognition-error";
@@ -33,7 +31,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(app: &AppHandle) -> Result<Self, String> {
+    fn start(app: &AppHandle, device: &str) -> Result<Self, String> {
         let stderr = app.path().app_log_dir().ok().and_then(|dir| {
             std::fs::create_dir_all(&dir).ok()?;
             std::fs::File::create(dir.join("recognition.log")).ok()
@@ -49,6 +47,7 @@ impl Worker {
             .current_dir(&root)
             .env("ZV_HOME", &root)
             .env_remove("ZV_CPU")
+            .env("ZV_DEVICE", device)
             .env("PYTHONFAULTHANDLER", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .creation_flags(0x08000000)
@@ -61,29 +60,35 @@ impl Worker {
         Ok(Self { child, output })
     }
 
-    fn request(&mut self, action: &str) -> Result<Value, String> {
+    fn request(&mut self, action: &str, status: impl Fn(&str)) -> Result<Value, String> {
         writeln!(
             self.child.stdin.as_mut().ok_or("推理输入不可用")?,
             "{action}"
         )
         .map_err(|e| e.to_string())?;
-        let mut line = String::new();
-        self.output
-            .read_line(&mut line)
-            .map_err(|e| e.to_string())?;
-        if line.is_empty() {
-            let status = self.child.try_wait().map_err(|e| e.to_string())?;
-            return Err(match status {
-                Some(status) => format!("推理进程已退出 · {status}"),
-                None => "推理进程已关闭输出".into(),
-            });
+        loop {
+            let mut line = String::new();
+            self.output
+                .read_line(&mut line)
+                .map_err(|e| e.to_string())?;
+            if line.is_empty() {
+                let status = self.child.try_wait().map_err(|e| e.to_string())?;
+                return Err(match status {
+                    Some(status) => format!("推理进程已退出 · {status}"),
+                    None => "推理进程已关闭输出".into(),
+                });
+            }
+            let frame: Value =
+                serde_json::from_str(&line).map_err(|e| format!("推理响应中断 · {e}"))?;
+            if let Some(error) = frame.get("error").and_then(Value::as_str) {
+                return Err(error.to_owned());
+            }
+            if let Some(stage) = frame.get("status").and_then(Value::as_str) {
+                status(stage);
+                continue;
+            }
+            return Ok(frame);
         }
-        let frame: Value =
-            serde_json::from_str(&line).map_err(|e| format!("推理响应中断 · {e}"))?;
-        if let Some(error) = frame.get("error").and_then(Value::as_str) {
-            return Err(error.to_owned());
-        }
-        Ok(frame)
     }
 }
 
@@ -107,14 +112,15 @@ struct Recognition {
 }
 
 type MonitorBounds = [i64; 4];
-type RecognitionRequest = (u64, Option<MonitorBounds>, Option<Sender<()>>);
+type RecognitionRequest = (u64, Option<MonitorBounds>, String, Option<Sender<()>>);
 
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     let update = updater.check().await.map_err(|e| e.to_string())?;
     if let (Some(update), Some(window)) = (&update, app.get_webview_window("main")) {
-        window.set_title(&format!("asoul_vision · 有新版本 {}", update.version))
+        window
+            .set_title(&format!("asoul_vision · 有新版本 {}", update.version))
             .map_err(|e| e.to_string())?;
     }
     Ok(update.map(|update| update.version))
@@ -140,7 +146,7 @@ async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
     let revision = state.requested.fetch_add(1, Ordering::SeqCst) + 1;
     state
         .controls
-        .send((revision, None, Some(done)))
+        .send((revision, None, "auto".into(), Some(done)))
         .map_err(|_| "推理服务不可用")?;
     tauri::async_runtime::spawn_blocking(move || wait.recv_timeout(Duration::from_secs(30)))
         .await
@@ -200,9 +206,6 @@ fn place_overlay(window: &WebviewWindow, monitor: &Monitor) -> Result<(), String
     window
         .set_ignore_cursor_events(true)
         .map_err(|e| e.to_string())?;
-    if unsafe { SetWindowDisplayAffinity(hwnd.0, EXCLUDE_FROM_CAPTURE) } == 0 {
-        return Err("无法将识别框排除在屏幕采集之外".into());
-    }
     Ok(())
 }
 
@@ -212,7 +215,11 @@ fn set_recognition(
     state: State<'_, Recognition>,
     enabled: bool,
     display: Option<MonitorBounds>,
+    device: String,
 ) -> Result<(), String> {
+    if !matches!(device.as_str(), "auto" | "gpu" | "cpu") {
+        return Err("无效的推理设备".into());
+    }
     let overlay = app.get_webview_window("overlay").ok_or("识别层不可用")?;
     let revision = state.requested.fetch_add(1, Ordering::SeqCst) + 1;
     overlay.hide().map_err(|e| e.to_string())?;
@@ -230,16 +237,17 @@ fn set_recognition(
         Ok(Some(area))
     })();
     if selected.is_err() {
-        let _ = state.controls.send((revision, None, None));
+        let _ = state.controls.send((revision, None, device.clone(), None));
     }
     state
         .controls
-        .send((revision, selected?, None))
+        .send((revision, selected?, device, None))
         .map_err(|_| "推理服务不可用".into())
 }
 
 fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Arc<AtomicU64>) {
     let mut worker: Option<Worker> = None;
+    let mut device = String::from("auto");
     let (mut revision, mut action, mut showing) = (0, None, false);
     loop {
         let command = if action.is_some() {
@@ -254,14 +262,15 @@ fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Ar
                 Err(_) => break,
             }
         };
-        if let Some((next, display, stopped)) = command {
-            if stopped.is_some() {
+        if let Some((next, display, next_device, stopped)) = command {
+            if stopped.is_some() || device != next_device {
                 worker = None;
             } else if let Some(sidecar) = &mut worker {
-                if sidecar.request("pause").is_err() {
+                if sidecar.request("pause", |_| {}).is_err() {
                     worker = None;
                 }
             }
+            device = next_device;
             action = display
                 .map(|[left, top, right, bottom]| format!("overlay {left} {top} {right} {bottom}"));
             (revision, showing) = (next, false);
@@ -276,15 +285,26 @@ fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Ar
         let started = std::time::Instant::now();
         let result = (|| {
             if worker.is_none() {
-                worker = Some(Worker::start(&app)?);
+                worker = Some(Worker::start(&app, &device)?);
             }
-            worker.as_mut().unwrap().request(frame_command)
+            worker.as_mut().unwrap().request(frame_command, |stage| {
+                if revision == requested.load(Ordering::SeqCst) {
+                    let _ = app.emit_to("main", "recognition-status", json!({"stage": stage}));
+                }
+            })
         })();
         if revision != requested.load(Ordering::SeqCst) {
             continue;
         }
         match result {
             Ok(frame) => {
+                if !showing {
+                    let _ = app.emit_to(
+                        "main",
+                        "recognition-status",
+                        json!({"stage": "ready", "device": frame.get("device"), "deviceName": frame.get("device_name")}),
+                    );
+                }
                 let _ = app.emit_to("overlay", FRAME, frame);
                 if !showing {
                     let overlay = app.get_webview_window("overlay");

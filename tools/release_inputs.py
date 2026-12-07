@@ -51,10 +51,11 @@ def stage(tag):
                 info=assets(tag)[name]
             if info["size"]!=spec["size"] or (info.get("digest") and info["digest"]!=expected):
                 raise ValueError(f"Wrong release asset: {name}")
-            if not info.get("digest") or name=="wardrobe.npz" or name.startswith("dataset-"):
+            model_asset = name in {"wardrobe.npz", "outfits.onnx"}
+            if not info.get("digest") or model_asset or name.startswith("dataset-"):
                 if not (folder/name).exists():gh("release","download",tag,"--pattern",name,"--dir",folder)
                 verify_file(folder/name,spec)
-            if name=="wardrobe.npz":
+            if model_asset:
                 import shutil
                 shutil.copyfile(folder/name,Path("models")/name)
             elif name.startswith("dataset-"):

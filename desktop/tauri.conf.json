@@ -1,6 +1,6 @@
 {
   "productName": "asoul_vision",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "identifier": "io.github.urlyy.asoul-vision",
   "build": {
     "frontendDist": "ui"
@@ -25,7 +25,7 @@
         "label": "main",
         "title": "asoul_vision",
         "width": 330,
-        "height": 145,
+        "height": 215,
         "resizable": false,
         "maximizable": false
       }

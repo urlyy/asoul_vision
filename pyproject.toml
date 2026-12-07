@@ -1,6 +1,6 @@
 [project]
 name = "asoul_vision"
-version = "0.0.1"
+version = "0.0.2"
 description = "Local character and outfit recognition for Zhijiang livestreams"
 requires-python = ">=3.12,<3.13"
 dependencies = [

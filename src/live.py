@@ -12,6 +12,8 @@ from time import monotonic
 import cv2
 import numpy as np
 from PIL import Image, ImageGrab
+from .assets import ROOT
+from .data import rgb
 from .pipeline import Pipeline
 from .screen_capture import MonitorCapture
 from .tracking import Tracks
@@ -64,7 +66,7 @@ class Live:
                 else:
                     self.future=self.pool.submit(self._classify,keys,batch,image)
         return [dict(t.label,box=list(map(int,t.box)),track_id=k)
-                for k,t in current.items() if t.label.get("member")][:5]
+                for k,t in current.items() if t.label.get("member") or t.label.get("outfit_id")][:5]
 
     def close(self):
         if self.pool is not None:
@@ -115,7 +117,11 @@ def worker(output, snapshot=None):
                     Image.fromarray(last).save(path)
                     result={"path":str(path)}
                 else:
-                    if live is None: live=Live(Pipeline(snapshot))
+                    if live is None:
+                        print(json.dumps({"status": "models"}), file=output, flush=True)
+                        live = Live(load_worker_pipeline(snapshot))
+                        device = "GPU" if os.environ.get("ZV_REQUIRE_CUDA") == "1" else "CPU"
+                        device_name = inference_device_name(device)
                     if action == "overlay" and target:
                         bounds = tuple(map(int, target.split()))
                         if len(bounds) != 4 or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
@@ -125,7 +131,8 @@ def worker(output, snapshot=None):
                         last=grab()
                     people=live.update(last)
                     h,w=last.shape[:2]
-                    result=dict(people=people,width=w,height=h)
+                    result=dict(people=people,width=w,height=h,
+                                device=device, device_name=device_name)
                     if action != "overlay":
                         preview=cv2.resize(last,(960,max(1,round(960*h/w))),interpolation=cv2.INTER_AREA)
                         ok,jpg=cv2.imencode(".jpg",cv2.cvtColor(preview,cv2.COLOR_RGB2BGR),[cv2.IMWRITE_JPEG_QUALITY,78])
@@ -138,3 +145,38 @@ def worker(output, snapshot=None):
     finally:
         monitor.close()
         if live: live.close()
+
+
+def load_worker_pipeline(snapshot):
+    if os.environ.get("ZV_WORKER_CUDA_PROBE") != "1":
+        return Pipeline(snapshot)
+    try:
+        pipeline = Pipeline(snapshot)
+        pipeline.predict(rgb(ROOT / "probe.webp"))
+        return pipeline
+    except Exception:
+        if os.environ.get("ZV_DEVICE") == "gpu":
+            raise
+        traceback.print_exc(file=sys.stderr)
+        print("CUDA 模型试跑失败，改用 CPU。", file=sys.stderr)
+        os.environ.update(ZV_CPU="1", ZV_REQUIRE_CUDA="0")
+    return Pipeline(snapshot)
+
+
+def inference_device_name(device):
+    if os.name != "nt":
+        return None
+    try:
+        if device == "GPU":
+            driver = ctypes.WinDLL("nvcuda.dll")
+            adapter = ctypes.c_int()
+            name = ctypes.create_string_buffer(256)
+            if driver.cuDeviceGet(ctypes.byref(adapter), 0) == 0 and driver.cuDeviceGetName(name, len(name), adapter) == 0:
+                return name.value.decode("utf-8", errors="replace")
+        else:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+                return winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+    except OSError:
+        pass
+    return None

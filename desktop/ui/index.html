@@ -10,11 +10,19 @@
 <body>
   <main>
     <div class="settings">
-      <select id="display" aria-label="显示器" disabled></select>
-      <label><input type="checkbox" id="recognition" disabled> 开启识别</label>
+      <label for="display">显示器</label>
+      <select id="display" disabled></select>
+      <label for="device">推理设备</label>
+      <select id="device">
+        <option value="auto">自动</option>
+        <option value="gpu">GPU (CUDA)</option>
+        <option value="cpu">CPU</option>
+      </select>
     </div>
+    <p id="status" role="status">识别已关闭</p>
     <p id="error" role="alert" hidden></p>
     <button id="update" type="button" hidden></button>
+    <footer><button id="recognition" type="button" disabled>开启识别</button></footer>
   </main>
 </body>
 </html>
