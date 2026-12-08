@@ -101,6 +101,8 @@ def worker(output, snapshot=None):
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     live=None
     last=None
+    phase="采集屏幕"
+    desktop=os.environ.get("ZV_DESKTOP") == "1"
     monitor=MonitorCapture()
     try:
         for command in sys.stdin:
@@ -118,10 +120,14 @@ def worker(output, snapshot=None):
                     result={"path":str(path)}
                 else:
                     if live is None:
+                        phase="加载识别模型"
                         print(json.dumps({"status": "models"}), file=output, flush=True)
                         live = Live(load_worker_pipeline(snapshot))
                         device = "GPU" if os.environ.get("ZV_REQUIRE_CUDA") == "1" else "CPU"
                         device_name = inference_device_name(device)
+                    phase="采集屏幕"
+                    if desktop and last is None:
+                        print(json.dumps({"status": "capture"}), file=output, flush=True)
                     if action == "overlay" and target:
                         bounds = tuple(map(int, target.split()))
                         if len(bounds) != 4 or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
@@ -129,6 +135,7 @@ def worker(output, snapshot=None):
                         last=monitor.grab(bounds)
                     else:
                         last=grab()
+                    phase="运行识别"
                     people=live.update(last)
                     h,w=last.shape[:2]
                     result=dict(people=people,width=w,height=h,
@@ -140,7 +147,17 @@ def worker(output, snapshot=None):
                         result["image"]=base64.b64encode(jpg).decode("ascii")
             except Exception as exc:
                 traceback.print_exc(file=sys.stderr)
-                result={"error":str(exc)}
+                if not desktop or action in ("pause", "screenshot"):
+                    result={"error":str(exc)}
+                else:
+                    hint = {
+                        "加载识别模型": ("可先切换到 CPU 试用。若仍失败，检查安装包是否完整。"
+                                       if os.environ.get("ZV_REQUIRE_CUDA") == "1" else
+                                       "请确认 App 安装完整。"),
+                        "采集屏幕": "请解锁桌面，确认显示器仍连接后重试。",
+                        "运行识别": "请重新开启识别。若仍失败，请查看日志。",
+                    }[phase]
+                    result={"error":f"{phase}失败。{hint}"}
             print(json.dumps(result,ensure_ascii=True),file=output,flush=True)
     finally:
         monitor.close()

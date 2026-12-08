@@ -3,15 +3,17 @@
 use serde_json::{json, Value};
 use std::{
     ffi::c_void,
-    io::{BufRead, BufReader, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
+    path::PathBuf,
     process::{Child, ChildStdout, Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter, Manager, Monitor, State, WebviewWindow, WindowEvent};
 use tauri_plugin_updater::UpdaterExt;
@@ -25,22 +27,66 @@ const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 const FRAME: &str = "recognition-frame";
 const ERROR: &str = "recognition-error";
 
+fn open_log(name: &str) -> io::Result<File> {
+    let dir = log_dir()?;
+    fs::create_dir_all(&dir)?;
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(name))
+}
+
+fn log_dir() -> io::Result<PathBuf> {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA 不可用"))?;
+    Ok(PathBuf::from(root)
+        .join("io.github.urlyy.asoul-vision")
+        .join("logs"))
+}
+
+fn write_log(name: &str, message: &str) {
+    if let Ok(mut file) = open_log(name) {
+        let timestamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let _ = writeln!(file, "[{timestamp}] {message}");
+    }
+}
+
+#[tauri::command]
+fn open_logs() -> Result<(), String> {
+    let dir = log_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Command::new("explorer.exe")
+        .arg(dir)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 struct Worker {
     child: Child,
     output: BufReader<ChildStdout>,
+    phase: &'static str,
 }
 
 impl Worker {
     fn start(app: &AppHandle, device: &str) -> Result<Self, String> {
-        let stderr = app.path().app_log_dir().ok().and_then(|dir| {
-            std::fs::create_dir_all(&dir).ok()?;
-            std::fs::File::create(dir.join("recognition.log")).ok()
-        });
         let root = app
             .path()
             .resource_dir()
             .map_err(|e| e.to_string())?
             .join("runtime");
+        write_log(
+            "recognition.log",
+            &format!(
+                "App {} · 启动识别 · device={device} · {}",
+                app.package_info().version,
+                root.display()
+            ),
+        );
+        let stderr = open_log("recognition.log").map_err(|e| format!("无法创建识别日志 · {e}"))?;
         let mut child = Command::new(root.join("python.exe"))
             .arg(root.join("desktop_bootstrap.py"))
             .arg("worker")
@@ -50,17 +96,24 @@ impl Worker {
             .env("ZV_DEVICE", device)
             .env("PYTHONFAULTHANDLER", "1")
             .env("PYTHONIOENCODING", "utf-8")
+            .env_remove("PYTHONHOME")
+            .env_remove("PYTHONPATH")
+            .env("PYTHONNOUSERSITE", "1")
             .creation_flags(0x08000000)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(stderr.map_or_else(Stdio::null, Stdio::from))
+            .stderr(stderr)
             .spawn()
-            .map_err(|e| format!("推理服务启动失败 · {e}"))?;
+            .map_err(|e| format!("无法启动随 App 提供的 Python。请重新安装 App。系统错误：{e}"))?;
         let output = BufReader::new(child.stdout.take().ok_or("无法打开推理输出")?);
-        Ok(Self { child, output })
+        Ok(Self {
+            child,
+            output,
+            phase: "启动 Python",
+        })
     }
 
-    fn request(&mut self, action: &str, status: impl Fn(&str)) -> Result<Value, String> {
+    fn request(&mut self, action: &str, status: impl Fn(Value)) -> Result<Value, String> {
         writeln!(
             self.child.stdin.as_mut().ok_or("推理输入不可用")?,
             "{action}"
@@ -73,19 +126,36 @@ impl Worker {
                 .map_err(|e| e.to_string())?;
             if line.is_empty() {
                 let status = self.child.try_wait().map_err(|e| e.to_string())?;
-                return Err(match status {
-                    Some(status) => format!("推理进程已退出 · {status}"),
-                    None => "推理进程已关闭输出".into(),
-                });
+                let detail =
+                    status.map_or_else(|| "输出连接已断开".into(), |code| code.to_string());
+                return Err(format!(
+                    "{}时推理进程意外结束（{detail}）。详细原因见日志。",
+                    self.phase
+                ));
             }
-            let frame: Value =
-                serde_json::from_str(&line).map_err(|e| format!("推理响应中断 · {e}"))?;
+            let mut frame: Value = serde_json::from_str(&line).map_err(|e| {
+                write_log(
+                    "recognition.log",
+                    &format!("无效的推理响应 · {e} · {}", line.trim_end()),
+                );
+                format!("{}时收到无效的推理响应。详细原因见日志。", self.phase)
+            })?;
             if let Some(error) = frame.get("error").and_then(Value::as_str) {
                 return Err(error.to_owned());
             }
             if let Some(stage) = frame.get("status").and_then(Value::as_str) {
-                status(stage);
+                self.phase = match stage {
+                    "engine" => "加载识别组件",
+                    "models" => "加载识别模型",
+                    "capture" => "采集显示器画面",
+                    _ => "准备推理环境",
+                };
+                frame["stage"] = json!(stage);
+                status(frame);
                 continue;
+            }
+            if action != "pause" {
+                self.phase = "运行识别";
             }
             return Ok(frame);
         }
@@ -137,10 +207,34 @@ async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
     if update.version != version {
         return Err("更新版本已变化，请重新打开 App 检查。".into());
     }
+    write_log("app.log", &format!("开始下载更新 {version}"));
+    let mut received = 0u64;
+    let mut last_report = Instant::now() - Duration::from_secs(1);
     let bytes = update
-        .download(|_, _| {}, || {})
+        .download(
+            |chunk, total| {
+                received += chunk as u64;
+                if last_report.elapsed() >= Duration::from_millis(200) || total == Some(received) {
+                    last_report = Instant::now();
+                    let _ = app.emit_to(
+                        "main",
+                        "update-status",
+                        json!({
+                            "stage": "download", "received": received, "total": total
+                        }),
+                    );
+                }
+            },
+            || {
+                let _ = app.emit_to("main", "update-status", json!({"stage": "verifying"}));
+            },
+        )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            write_log("app.log", &format!("更新下载或验签失败 · {e}"));
+            "更新下载或签名校验失败。请检查网络后重试，详细原因见日志。".to_string()
+        })?;
+    let _ = app.emit_to("main", "update-status", json!({"stage": "installing"}));
     let (done, wait) = mpsc::channel();
     let state = app.state::<Recognition>();
     let revision = state.requested.fetch_add(1, Ordering::SeqCst) + 1;
@@ -155,7 +249,10 @@ async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
     if let Some(overlay) = app.get_webview_window("overlay") {
         let _ = overlay.hide();
     }
-    update.install(bytes).map_err(|e| e.to_string())
+    update.install(bytes).map_err(|e| {
+        write_log("app.log", &format!("无法启动更新安装器 · {e}"));
+        "无法启动更新安装器，详细原因见日志。".into()
+    })
 }
 
 fn bounds(monitor: &Monitor) -> MonitorBounds {
@@ -287,18 +384,26 @@ fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Ar
             if worker.is_none() {
                 worker = Some(Worker::start(&app, &device)?);
             }
-            worker.as_mut().unwrap().request(frame_command, |stage| {
+            worker.as_mut().unwrap().request(frame_command, |status| {
                 if revision == requested.load(Ordering::SeqCst) {
-                    let _ = app.emit_to("main", "recognition-status", json!({"stage": stage}));
+                    let _ = app.emit_to("main", "recognition-status", status);
                 }
             })
         })();
+        if let Err(error) = &result {
+            write_log("recognition.log", error);
+            worker = None;
+        }
         if revision != requested.load(Ordering::SeqCst) {
             continue;
         }
         match result {
             Ok(frame) => {
                 if !showing {
+                    write_log(
+                        "recognition.log",
+                        &format!("首帧识别成功 · {}", frame["device"]),
+                    );
                     let _ = app.emit_to(
                         "main",
                         "recognition-status",
@@ -326,7 +431,6 @@ fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Ar
                     let _ = window.hide();
                 }
                 action = None;
-                worker = None;
             }
         }
     }
@@ -335,13 +439,18 @@ fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Ar
 fn main() {
     let (controls, receiver) = mpsc::channel();
     let requested = Arc::new(AtomicU64::new(0));
-    tauri::Builder::default()
+    write_log(
+        "app.log",
+        &format!("App {} 正在启动", env!("CARGO_PKG_VERSION")),
+    );
+    let result = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Recognition {
             requested: requested.clone(),
             controls,
         })
         .setup(move |app| {
+            write_log("app.log", "桌面窗口已初始化");
             let handle = app.handle().clone();
             std::thread::spawn(move || capture(handle, receiver, requested));
             Ok(())
@@ -355,8 +464,12 @@ fn main() {
             list_displays,
             set_recognition,
             check_update,
-            install_update
+            install_update,
+            open_logs
         ])
-        .run(tauri::generate_context!())
-        .expect("启动失败");
+        .run(tauri::generate_context!());
+    if let Err(error) = result {
+        write_log("app.log", &format!("桌面启动失败 · {error:#}"));
+        std::process::exit(1);
+    }
 }

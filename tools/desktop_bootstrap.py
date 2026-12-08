@@ -8,9 +8,24 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import traceback
 
 ROOT = Path(__file__).resolve().parent
-MIRRORS = ("https://pypi.tuna.tsinghua.edu.cn/simple", "https://mirrors.ustc.edu.cn/pypi/simple")
+MIRRORS = (
+    ("清华镜像", "https://pypi.tuna.tsinghua.edu.cn/simple"),
+    ("中科大镜像", "https://mirrors.ustc.edu.cn/pypi/simple"),
+    ("PyPI", "https://pypi.org/simple"),
+)
+WORKER = sys.argv[1:] == ["worker"]
+
+
+def status(stage):
+    if WORKER:
+        print(json.dumps({"status": stage}), flush=True)
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
 
 
 def cuda_available():
@@ -26,35 +41,70 @@ def run(command, **kwargs):
     return subprocess.run(command, cwd=ROOT, **kwargs)
 
 
+def sync_dependencies(command, env):
+    downloading = False
+    with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                          encoding="utf-8", errors="replace") as process:
+        for line in process.stdout:
+            log(line.rstrip())
+            message = line.strip()
+            if message.startswith("Downloading ") and not downloading:
+                downloading = True
+                status("download")
+            elif message.startswith(("Prepared ", "Installed ")):
+                status("installing")
+        return process.wait()
+
+
+class DependencySyncError(RuntimeError):
+    pass
+
+
 def prepare(mode):
+    status("dependencies")
     requirements = ROOT / f"requirements-{mode}.txt"
     version = hashlib.sha256(requirements.read_bytes()).hexdigest()[:12]
     folder = ROOT / "environments" / f"{mode}-{version}"
     folder.parent.mkdir(exist_ok=True)
     interpreter = folder / "Scripts/python.exe"
     uv = ROOT / "uv.exe"
+    log(f"准备 {mode.upper()} 环境: {folder}")
     with (folder.parent / f"{mode}-{version}.lock").open("a+b") as lock:
+        deadline = time.monotonic() + 30
         while True:
             try:
                 lock.seek(0)
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
                 break
-            except OSError:
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("等待另一个识别进程准备环境超时。请关闭其他 App 窗口后重试。") from exc
                 time.sleep(.25)
         ready = folder / ".ready"
         if not ready.is_file() or not interpreter.is_file():
             if not interpreter.is_file():
-                run([uv, "--no-config", "venv", "--python", sys.executable, folder],
+                run([uv, "--no-config", "venv", "--no-python-downloads", "--python", sys.executable, folder],
                     stdout=sys.stderr, check=True)
             env = {k: v for k, v in os.environ.items() if not k.startswith("UV_")}
-            for mirror in MIRRORS:
-                result = run([uv, "--no-config", "pip", "sync", "--python", interpreter, "--require-hashes",
-                              "--default-index", mirror, requirements], env=env, stdout=sys.stderr)
-                if result.returncode == 0:
+            for source, mirror in MIRRORS:
+                status("resolving")
+                log(f"从 {source} 获取锁定依赖: {mirror}")
+                code = sync_dependencies(
+                    [uv, "--no-config", "--color", "never", "pip", "sync", "--python", interpreter,
+                     "--require-hashes", "--only-binary", ":all:", "--default-index", mirror, requirements],
+                    env,
+                )
+                log(f"{source} 同步退出码: {code}")
+                if code == 0:
                     ready.touch()
                     break
             else:
-                raise RuntimeError("国内镜像下载或校验失败，请检查网络后重试。")
+                raise DependencySyncError(
+                    "无法安装运行所需依赖。请检查网络和磁盘空间后重试，详细原因见日志。"
+                )
+        else:
+            log(f"使用已有 {mode.upper()} 环境")
     return interpreter
 
 
@@ -71,14 +121,24 @@ def main():
     if requested == "gpu" and not has_cuda:
         raise RuntimeError("CUDA GPU 不可用，请选择自动或 CPU。")
     mode = "gpu" if has_cuda else "cpu"
-    if sys.argv[1:] == ["worker"]:
-        print(json.dumps({"status": "dependencies"}), flush=True)
-    interpreter = prepare(mode)
-    if sys.argv[1:] == ["worker"]:
+    try:
+        interpreter = prepare(mode)
+    except DependencySyncError:
+        if requested != "auto" or mode != "gpu":
+            raise
+        traceback.print_exc(file=sys.stderr)
+        mode = "cpu"
+        status("cpu_fallback")
+        interpreter = prepare(mode)
+    if WORKER:
         env = worker_env(mode)
+        env["ZV_DESKTOP"] = "1"
         if mode == "gpu":
             env["ZV_WORKER_CUDA_PROBE"] = "1"
-        return run([interpreter, "-u", "-m", "src", "worker"], env=env).returncode
+        status("engine")
+        code = run([interpreter, "-u", "-m", "src", "worker"], env=env).returncode
+        log(f"识别进程退出码: {code}")
+        return code
     if mode == "gpu":
         result = run([interpreter, "-m", "src", "predict", ROOT / "probe.webp"],
                      env=worker_env(mode), stdout=subprocess.DEVNULL)
@@ -93,5 +153,14 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
-        print(json.dumps({"error": str(exc)}), flush=True)
+        traceback.print_exc(file=sys.stderr)
+        if isinstance(exc, PermissionError):
+            message = "无法写入推理环境。请确认当前用户可写入安装目录。"
+        elif isinstance(exc, FileNotFoundError):
+            message = "推理环境缺少必要文件。请重新安装 App，缺少的文件名见日志。"
+        elif isinstance(exc, subprocess.CalledProcessError):
+            message = "无法创建 Python 推理环境。请检查安装目录权限和磁盘空间，详细原因见日志。"
+        else:
+            message = str(exc)
+        print(json.dumps({"error": message}), flush=True)
         sys.exit(1)

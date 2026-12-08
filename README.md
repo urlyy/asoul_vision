@@ -34,9 +34,11 @@
 <details>
 <summary>首次启动、GPU 和更新</summary>
 
-第一次开启识别时，App 从清华 PyPI 镜像下载并校验锁定依赖，失败时试中科大镜像。依赖保存在安装目录的 `runtime/environments/`。CUDA 试跑通过后使用 GPU，CUDA 不可用时使用 CPU。下载失败时可以重新开启识别重试。
+第一次开启识别时，App 会显示准备环境、下载依赖、安装依赖和加载模型等状态。依赖从清华 PyPI 镜像获取，失败后依次尝试中科大镜像和 PyPI，安装到 `runtime/environments/`。自动模式下，GPU 环境准备或 CUDA 试跑失败时会尝试 CPU。下载失败时可以重新开启识别重试。
 
-App 启动时自动检查更新。发现新版本后，标题栏会显示新版本号，设置窗口会出现「更新」按钮。点击后，App 下载并验签，再更新原来的安装目录。
+App 启动时自动检查更新。发现新版本后，标题栏会显示新版本号，设置窗口会出现「更新」按钮。点击后，App 显示下载进度，校验完成后更新原来的安装目录。
+
+安装或识别失败时，可以点击 App 的「打开日志目录」，也可以在文件资源管理器地址栏输入 `%LOCALAPPDATA%\io.github.urlyy.asoul-vision\logs`。安装阶段记录在 `setup.log`，App 启动和更新记录在 `app.log`，依赖安装和识别记录在 `recognition.log`。
 
 </details>
 

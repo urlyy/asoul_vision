@@ -1,6 +1,6 @@
 {
   "productName": "asoul_vision",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "identifier": "io.github.urlyy.asoul-vision",
   "build": {
     "frontendDist": "ui"
@@ -24,8 +24,8 @@
       {
         "label": "main",
         "title": "asoul_vision",
-        "width": 330,
-        "height": 215,
+        "width": 385,
+        "height": 335,
         "resizable": false,
         "maximizable": false
       }
@@ -45,6 +45,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh",
         "languages": [
           "SimpChinese",
           "English"

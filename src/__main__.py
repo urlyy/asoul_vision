@@ -32,11 +32,25 @@ def main():
     video.add_argument("--frame-only",action="store_true",help="Disable aggregation of outfit evidence")
     a=p.parse_args()
     if a.command=="worker":
+        import os
         import sys
+        import traceback
         from contextlib import redirect_stdout
-        from .live import worker
         output=sys.stdout
         with redirect_stdout(sys.stderr):
+            try:
+                from .live import worker
+            except (ImportError, OSError) as exc:
+                if os.environ.get("ZV_DESKTOP") != "1":
+                    raise
+                traceback.print_exc()
+                if "DLL" in str(exc).upper():
+                    message = ("无法加载识别组件的 DLL。请确认已安装 Microsoft Visual C++ "
+                               "v14 x64 运行库。日志中有失败组件的名称。")
+                else:
+                    message = "无法加载识别组件。请重新安装 App，详细原因见日志。"
+                print(json.dumps({"error": message}), file=output, flush=True)
+                raise SystemExit(1) from exc
             worker(output, a.snapshot)
     elif a.command=="video":
         import sys
