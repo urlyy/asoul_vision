@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>asoul_vision</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main>
+    <div class="settings">
+      <label for="display">显示器</label>
+      <select id="display" disabled></select>
+      <label for="device">推理设备</label>
+      <select id="device">
+        <option value="auto">自动</option>
+        <option value="gpu">GPU</option>
+        <option value="cpu">CPU</option>
+      </select>
+    </div>
+    <details class="advanced-settings">
+      <summary>高级</summary>
+      <label><input id="hide-overlay-in-capture" type="checkbox" checked disabled> 截图时隐藏识别框和标签</label>
+      <div class="actions"><button id="logs" type="button">打开日志目录</button></div>
+    </details>
+    <div id="cuda-help" hidden>
+      <p id="cuda-message" role="alert"></p>
+      <div class="actions">
+        <button id="continue-cpu" type="button">用CPU继续</button>
+        <button id="nvidia-drivers" class="text-link" type="button">查看NVIDIA驱动</button>
+      </div>
+    </div>
+    <div class="recognition-state">
+      <p id="status" role="status">识别已关闭</p>
+      <div id="recognition-progress" hidden>
+        <span id="recognition-percent" aria-hidden="true"></span>
+        <div id="recognition-meter" role="progressbar" aria-label="识别启动阶段进度"
+             aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+      </div>
+    </div>
+    <section id="model-help" aria-label="Lite 版模型安装" hidden>
+      <p id="model-instructions" role="alert"></p>
+      <div class="actions">
+        <button id="modelscope" type="button">打开魔搭下载页</button>
+        <button id="models-folder" type="button">打开 models 文件夹</button>
+      </div>
+    </section>
+    <p id="cuda-notice" role="status" hidden></p>
+    <p id="error" role="alert" hidden></p>
+    <p id="update-status" role="status" hidden></p>
+    <progress id="update-progress" aria-label="更新下载进度" hidden></progress>
+    <div class="actions">
+      <button id="update" type="button" hidden>更新</button>
+    </div>
+    <footer><button id="recognition" type="button" disabled>开启识别</button></footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,146 @@
+# 桌面模型训练与验收
+
+`asoul train` 在新目录训练候选，`asoul compare` 比较新旧模型，`asoul promote` 在明确指定备份和 `--apply` 后才切换。默认推理使用两份 YOLO26 检测器、三份 DINOv3 衣款分类器和一份复核策略。以下命令都在仓库根目录运行。
+
+## 建立独立训练环境
+
+以下 PowerShell 示例需要 Python 3.12、uv 及支持 CUDA 12.8 的 NVIDIA 环境。安装在独立目录，保持桌面推理环境不变。
+
+~~~powershell
+uv venv --python 3.12 .venv-train
+$py = ".venv-train/Scripts/python.exe"
+$asoul = ".venv-train/Scripts/asoul.exe"
+uv pip install --python $py torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
+uv pip install --python $py -r tools/requirements-training.txt
+uv pip install --python $py --no-deps -e .
+& $asoul train --help
+~~~
+
+只用 CPU 时把 PyTorch 安装源末尾的 `cu128` 换成 `cpu`，训练命令加 `--device cpu`。依赖清单使用 CPU 版 ONNX Runtime，PyTorch 仍可用 CUDA 训练。需要测 GPU 推理速度时，使用已安装本项目及 CUDA 版 ONNX Runtime 的独立推理环境运行评测命令。不要把多个 ONNX Runtime 发行包叠装在同一环境中。
+
+## 准备输入
+
+- `dataset/annotations.jsonl` 引用已审核原图、人物框、衣款 ID 和蒙版。`dataset/training-partition.json` 冻结当前划分。`dataset/splits/selection.json` 保存审核选择及专项留出，续训检测器还需要 `dataset/splits/context.json`。可选的 `dataset/splits/regressions.json` 描述历史回归场景，原图需另备。
+- `models/` 中的 `person-yolo26n.onnx` 和 `person-yolo26s.onnx` 是已有检测器。可以用 `--detectors` 指向其他目录。若要续训，需要另外准备对应的未融合 PyTorch 检查点。
+- 在 Meta 模型页获取 [DINOv3 ViT-B/16](https://huggingface.co/facebook/dinov3-vitb16-pretrain-lvd1689m) 与 [ViT-L/16](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m) 的 `config.json` 和 `model.safetensors`，各放一个目录。
+- 可选的陌生人物清单是 JSON 数组，每项形如 `{"split":"train","image":"negatives/001.jpg"}`。路径相对工作目录。只对已核实不属于目标成员的训练图片使用这项监督。未匹配的检测框可能包含漏标人物，不能直接作陌生样本。验收用的外部图需单独留出。
+
+### 画廊样本的使用范围
+
+训练衣款主干、适配检测框、训练成对比较和可见性模型时，脚本会读取训练集里所有未被审核清单排除的人物。其中包括设定图 `sheet` 和只标注了部分人物的画面 `annotation_scope=outfit_cards`。
+
+整帧检测和正式评测只用标注齐全的场景。训练检测器时还可以使用 `context.json` 中逐人复核过的训练帧。近重复画面应按可见内容隔离，录播编号仅供溯源。脚本在内存里生成旋转、裁剪、遮挡及换背景视图。
+
+### 用整个画廊拟合，另配独立校准集
+
+若需要把旧验证、测试和专项留出的卡片也纳入衣款训练，另外准备一份已经逐人审核的真实整帧数据集。先在两个源目录分别完成 `asoul dataset sync`，再用 `compose` 生成新目录。源目录与原有划分均保持不变。
+
+~~~powershell
+& $asoul dataset compose --dataset dataset --validation data/independent-camera --output runs/full-gallery
+& $asoul dataset check --dataset runs/full-gallery
+~~~
+
+在下文训练命令中将 `--dataset` 的值改为 `runs/full-gallery`。新目录的训练侧包含原画廊全部已审核人物，另一个库的完整帧用于选轮次和校准。校准库不能含设定图、仅标部分人物的画面或训练侧没有的衣款。合并会检查图像摘要和同款人物前景的近重复，发现重叠时先在校准库换用其他画面，再同步并重试。相同录播编号本身不会导致拒绝。
+
+输出目录必须尚不存在，且在两个源目录之外。原图和蒙版优先使用硬链接，跨卷时复制，请将这些文件视为只读。调整标注应在源库完成，然后重新同步、组合。生成的新目录只有 `train` 和 `val`，没有独立测试集。不要用新校准集或已纳入拟合的旧测试帧报告泛化成绩，最终验收需另留未参与训练与校准的真实画面。
+
+## 训练候选
+
+示例沿用已有检测器，训练全部衣款分支。把输入路径换为本地实际目录，先查看各阶段的命令，确认后再开始训练。
+
+~~~powershell
+$run = "runs/outfit-v1"
+$fit = @("--dataset", "dataset", "--output", $run,
+         "--base-backbone", "pretrained/dinov3-vitb16",
+         "--large-backbone", "pretrained/dinov3-vitl16",
+         "--detectors", "models")
+& $asoul train @fit --dry-run
+& $asoul train @fit
+~~~
+
+如果要从已选中的 n、s 双头检查点续训并使用外部负样本，在运行前把下列参数加入 `$fit`。复用命令时应选择新的输出目录。
+
+~~~powershell
+$fit += @("--initial-n", "checkpoints/n/best.pt", "--initial-s", "checkpoints/s/best.pt",
+          "--external", "negatives/people.json", "negatives/characters.json")
+~~~
+
+首次建立人物检测器时，可单独运行下面的命令。省略 `--initial` 会下载对应的 [Ultralytics YOLO26](https://github.com/ultralytics/assets/releases/tag/v8.4.0) 初始权重并核验摘要。显式提供的检查点应来自可信来源。近景重复次数可按需调整。
+
+~~~powershell
+foreach ($size in "n","s") {
+  $d = "runs/detector-$size"
+  & $py -m asoul_vision.training.person.train --size $size --dataset dataset --output "$d/base"
+  & $py -m asoul_vision.training.person.train --size $size --dataset dataset --initial "$d/base/best.pt" --context-manifest dataset/splits/context.json --epochs 8 --lr .00020 --output "$d/context"
+}
+& $py -m asoul_vision.training.person.train --size n --dataset dataset --initial runs/detector-n/context/best.pt --context-manifest dataset/splits/context.json --closeup-repeats 4 --epochs 8 --lr .00018 --output runs/detector-n/closeup
+New-Item -ItemType Directory -Path runs/detectors
+Copy-Item runs/detector-n/closeup/person-yolo26n.onnx runs/detectors/
+Copy-Item runs/detector-s/context/person-yolo26s.onnx runs/detectors/
+~~~
+
+将 `--detectors` 指向 `runs/detectors`。可用 `python -m asoul_vision.training.person.evaluate --help` 查看检测器专项评测，`evaluate_crowds`、`probe` 和 `compare` 分别检查多人、固定回归帧和两台检测器的配对结果。
+
+### 每阶段做什么
+
+| 阶段 | 输入和结果 |
+| --- | --- |
+| `base`、`large` | 从 B、L 预训练权重各训练 16 轮，默认批量 28、12。前两轮只训练分类头等新参数，从第三轮起微调末四个 Transformer 块。 |
+| `person-n`、`person-s` | 只有同时指定两份检查点才执行。各续训 8 轮，n 对可用轮廓额外采样 4 次近景。输出保留双头检查点与单头推理图。 |
+| `base-readout`、`large-readout`、导出和初校 | 用 n 的实际检测框适配分类头。若有续训则用续训后的 n。以完整验证帧选门槛，主模型错报预算 1.8%，L 为 1.2%，空背景另计 2%。 |
+| `visibility`、导出和初校 | 以适配后的 B 为初始权重训练 7 轮。额外训练局部、半身和遮挡视图，初校错报预算 1.2%。 |
+| `proposals`、`features`、`comparison`、`review-export` | 保留 n 的高分框，用 s 确认弱框。读取本次 B/L 校准值。仅对需转交的候选比较 L 前五名，成对训练用同成员难负样本。普通成对与加入监督对比损失的分支按验证 F1 选择，同分优先普通分支。两者均未改善时沿用校准后的 L。此阶段不含完整的 960 补检与可见性复核。 |
+| `policy` | 按将要交付的 n/s 运行完整检测。用训练人框和负样本拟合陌生判别器，对重排后的 L 和可见性模型做最终校准。输出 `$run/models/` 和 `$run/models.review.json`。 |
+| `continued-policy` | 仅续训检测器时执行。另用新 n/s 完成同样的最终校准，输出 `$run/continued/models/`。两套候选都需独立验收。 |
+
+最终校准使用完整验证帧、22% 和 32% 的上身视图、半身视图和空背景块。还可以加入训练集中的陌生人物图片和这些图上的检测框。每个复核分支分别搜索最高分与前两名分差的阈值组合。所选组合须拒绝所有已知陌生负样本，并满足空背景和错报预算。随后再计算易混对及可见性复核条件。这些约束只适用于单个分支和已提供的样本，仍要用新的陌生人物图片单独测试整条流程的误报情况。
+
+每个阶段独立启动 Python 进程。`--through features` 等参数可停在指定阶段，`--resume` 按 `run.json` 核对命令、输入清单、训练与验证原图和蒙版、权重及已记录的产物摘要后跳过完成项。中断发生在某阶段内部时，从该阶段重新开始，保留原产物的阶段可能要求换新目录。原图、蒙版、清单或模型改变后另开一轮。不要跨数据版本复用比较特征。
+
+### 复现范围
+
+2026 年 12 月 13 日试用版先用续训的检测器适配分类器，再选用原有 n/s 组合进行最终校准。当次使用 85 张已审核的训练侧陌生图片。省略外部样本、更换检测器起点、改变审核清单或 CUDA 环境都会影响结果。命令能复现方法，不能保证得到相同文件摘要。检查 `run.json` 中的人数与来源、`pairs/report.json` 中的分支选择及最终 `models.review.json` 中的校准和输入记录。实际模型组合以各自的 `models/manifest.json` 为准。
+
+## 评测和对照
+
+默认只跑验证集。选定方案后用 `--split test` 验收，未匹配但报出衣款的预测同样计错。`--camera` 另列模拟近景和半身，`--primary-only` 可测只用 n 与 B 的情况。`--external` 在评测时接受独立留出的图片路径数组，分别测整帧误报和绕过检测的整图人框误报。
+
+~~~powershell
+& $asoul evaluate --dataset dataset --models "$run/models" --camera --output "$run/validation.json"
+& $asoul compare --baseline models --candidate "$run/models" --camera --output "$run/compare-val.json"
+& $asoul compare --baseline models --candidate "$run/models" --split test --external negatives/held-out-paths.json --output "$run/compare-test.json"
+& $asoul benchmark --models "$run/models" --provider cpu --warmup 3 --frames 32 --output "$run/latency-cpu.json"
+~~~
+
+`compare` 在独立进程加载两套完整模型，输出两边的原始计数和候选减基线的差值。`benchmark` 对相同规则抽取的验证图计时，报告预热后的平均、P50 和 P95。时间包含 `Pipeline.predict` 的检测、裁剪、复核与分类，排除模型加载、磁盘读图、桌面采集和显示。使用 `--provider cuda` 时要求真正加载 CUDA，`auto` 则记录实际可用的推理后端。所有评测输出路径均需是新文件。
+
+视频回放可用如下清单。帧号从 0 开始，框坐标采用视频原始像素，人物需要完整标注。
+
+~~~json
+[{"path":"clips/demo.mp4","anchors":[{"frame":120,"people":[{"member":"bella","outfit_id":"zv-0018","box":[80,20,190,315]}]}]}]
+~~~
+
+~~~powershell
+& $asoul compare --baseline models --candidate "$run/models" --clips clips.json --stride 2 --lag --output "$run/replay.json"
+~~~
+
+回放使用实际 `Live.update` 跟踪和衣款确认逻辑。每隔指定帧数更新一次，所有标注帧都会解码且只在标注时刻计分。`--lag` 模拟结果晚一个采样帧返回。去掉该参数测同步流程。它不包含桌面叠加显示，完整桌面体验仍需单独试用。
+
+## 手动切换和回滚
+
+先关闭使用这些文件的程序。以下第一条命令只检查六份文件和清单。第二条显式备份、校验并替换，若替换中出错会尝试恢复原文件。最后一条仅在需要回滚时单独运行。备份目录必须是尚不存在的新目录。
+
+~~~powershell
+& $asoul promote --candidate "$run/models" --models models
+& $asoul promote --candidate "$run/models" --models models --apply --backup runs/backup/models
+~~~
+
+~~~powershell
+& $asoul promote --candidate runs/backup/models --models models --apply --backup runs/undo-backup/models
+~~~
+
+切换只更新指定模型目录。已构建桌面包仍使用自身的 `runtime/models/`，重新构建后再检查摘要。维护测试可在训练环境中运行。
+
+~~~powershell
+& $py -m unittest tests.test_training_workflow tests.test_pair_training tests.test_visibility tests.test_outfit_calibration tests.test_crowd_detection
+~~~

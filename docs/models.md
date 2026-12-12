@@ -1,0 +1,16 @@
+# 当前模型
+
+[运行清单](../models/manifest.json)记录了下列六个文件的 SHA-256 和字节数。切换模型时，使用 [训练与验收](training.md) 中的 `promote` 命令整体更换。`uv run asoul models verify` 会核对各文件和三路分类模型与策略之间的对应关系。
+
+| 文件 | 用处 |
+| --- | --- |
+| `person-yolo26n.onnx` | 人物主检测，长边 640；补检时复用同一权重以 960 运行 |
+| `person-yolo26s.onnx` | 复查弱候选，补充漏检 |
+| `member-outfit-dinov3.onnx` | ViT-B/16 成员与衣款联合分类器 |
+| `member-outfit-review.onnx` | ViT-L/16 复核与前五候选的成对比较 |
+| `member-outfit-visibility.onnx` | 根据局部可见细节复核拒识的人物 |
+| `review-policy.json` | 决策阈值、陌生样本系数、易混对与分类权重校验值 |
+
+检测器源自 [Ultralytics YOLO26](https://huggingface.co/Ultralytics/YOLO26)。衣款模型使用 Meta DINOv3 [ViT-B/16](https://huggingface.co/facebook/dinov3-vitb16-pretrain-lvd1689m) 和 [ViT-L/16](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m)。模型用成员和衣款 ID 表示类别。程序显示的衣款名取自[统一目录](../catalog/outfits.json)。新增类别需要重新训练。具体分支调用顺序见[推理说明](inference.md)。
+
+标注台可选用 [SAM 2.1 Hiera Tiny ONNX](https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX) 的编码器和解码器，下载到 `models/sam/`。这两个文件只用于标注。桌面安装包和正式模型目录均不包含它们。分发前分别核对各上游模型许可与署名要求。

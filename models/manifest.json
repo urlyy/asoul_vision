@@ -1,0 +1,26 @@
+{
+  "person-yolo26n.onnx": {
+    "sha256": "de1dd05dc66cb313f862f519a62bf766d2f79260f52ce968923f925b0fe306cf",
+    "size": 9677850
+  },
+  "person-yolo26s.onnx": {
+    "sha256": "8a00ba57a0311d218e4f01de8abf14917fc12419d9b8e6c65693b93a0122632a",
+    "size": 37981337
+  },
+  "member-outfit-dinov3.onnx": {
+    "sha256": "a742efa40df80401ef78222106e87cf07f6b6589b4d4c074c0befe21dd051eff",
+    "size": 348111634
+  },
+  "member-outfit-review.onnx": {
+    "sha256": "c9606bf0b878e38b892032ed5104942c7cffc5d5161509abb305db46ad43bea0",
+    "size": 1221613699
+  },
+  "member-outfit-visibility.onnx": {
+    "sha256": "9472caa4e316114ff2b84c27e79e77844d8810d00afaf39690ebbbc8c560abaf",
+    "size": 350894539
+  },
+  "review-policy.json": {
+    "sha256": "df5d168da19ac56411e1b710aa354f122c1dd621ac980fe9b30ca317f4528fa0",
+    "size": 11903
+  }
+}

@@ -1,0 +1,113 @@
+"""The release is closed to every file except the signed app and its pinned inputs."""
+import json
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from asoul_vision.assets import (
+    RESOURCES, CLASSIFIERS, digest, download_models, read_manifest, write_json, write_manifest,
+)
+from tools import release_inputs as release
+
+
+class ReleaseInputTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.source = self.root / "source"
+        self.source.mkdir()
+        self.tag = release.version_tag()
+        for name in RESOURCES:
+            (self.source / name).write_bytes(name.encode())
+        hashes = {name: digest(self.source / name) for name in CLASSIFIERS}
+        write_json(self.source / "review-policy.json", {"models": hashes})
+        self.manifest = write_manifest(self.source)
+
+    def test_both_app_and_bundle_count_towards_nsis(self):
+        folder = self.root / "bundle"
+        folder.mkdir()
+        app = self.root / "app.exe"
+        app.write_bytes(b"x" * 9)
+        (folder / "model.onnx").write_bytes(b"x" * 6)
+        with patch.object(release, "NSIS_LIMIT", 15), patch("builtins.print"):
+            with self.assertRaises(ValueError):
+                release.check_size(folder, app)
+
+    def test_pins_are_the_only_model_inputs(self):
+        self.assertEqual(set(read_manifest(release.MODELS)), set(RESOURCES))
+        for name in ("dataset.zip", "labels.sqlite3", "archive.7z", "sample.png", "../dataset/data", "sam.onnx"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                release.validate_assets([*RESOURCES, name], self.tag)
+        with self.assertRaises(ValueError):
+            release.validate_assets(RESOURCES, self.tag, complete=True)
+        write_json(self.source / "manifest.json", dict(self.manifest, **{"dataset.tar": {}}))
+        with self.assertRaises(ValueError):
+            read_manifest(self.source)
+
+    def test_reject_existing_draft_extras_and_published_versions(self):
+        for is_draft, extra in [(True, [{"name": "raw-images.tar.gz"}]), (False, [])]:
+            response = json.dumps({"assets": extra, "isDraft": is_draft})
+            with patch.object(release, "gh", return_value=response), self.assertRaises(ValueError):
+                release.assets(self.tag)
+
+    def test_fresh_checkout_uses_only_pinned_files(self):
+        dest = self.root / "clean"
+        dest.mkdir()
+        shutil.copyfile(self.source / "manifest.json", dest / "manifest.json")
+        (self.source / "dataset.zip").write_bytes(b"not for upload")
+        download_models(self.source.as_uri(), dest)
+        self.assertEqual({p.name for p in dest.iterdir()}, {*RESOURCES, "manifest.json"})
+        (dest / RESOURCES[0]).write_bytes(b"existing")
+        (self.source / RESOURCES[-1]).write_bytes(b"changed")
+        (dest / RESOURCES[-1]).unlink()
+        with self.assertRaises(ValueError):
+            download_models(self.source.as_uri(), dest)
+        self.assertEqual((dest / RESOURCES[0]).read_bytes(), b"existing")
+
+    def test_two_independent_update_channels_and_no_extra_files(self):
+        folder = self.root / "artifacts"
+        folder.mkdir()
+        (folder / "dataset.zip").write_bytes(b"private")
+        for edition in release.EDITIONS:
+            name = release.installer_name(self.tag, edition)
+            (folder / name).write_bytes(edition.encode())
+            (folder / (name + ".sig")).write_text("signature-" + edition)
+            config = release.tauri_config(edition, True)
+            url = config["plugins"]["updater"]["endpoints"][0]
+            self.assertTrue(url.endswith("/" + release.updater(edition)))
+            self.assertTrue(config["bundle"]["createUpdaterArtifacts"])
+        files = release.package(self.tag, folder, "owner/project")
+        names = {p.name for p in files}
+        self.assertEqual(len(names), 7)
+        self.assertNotIn("dataset.zip", names)
+        self.assertFalse(names.intersection(RESOURCES))
+        release.validate_assets(names, self.tag, complete=True)
+        for edition in release.EDITIONS:
+            info = json.loads((folder / release.updater(edition)).read_text("utf8"))
+            self.assertEqual(info["version"], self.tag[1:])
+            app = info["platforms"]["windows-x86_64"]
+            self.assertEqual(app["signature"], "signature-" + edition)
+            self.assertTrue(app["url"].endswith(f"/{self.tag}/{release.installer_name(self.tag, edition)}"))
+        sums = (folder / "SHA256SUMS.txt").read_text("utf8").splitlines()
+        self.assertEqual({line.split()[1] for line in sums}, names - {"SHA256SUMS.txt"})
+        for line in sums:
+            self.assertEqual(line.split()[0], digest(folder / line.split()[1]))
+        sig = release.installer_name(self.tag, "lite") + ".sig"
+        (folder / sig).write_text("  ")
+        with self.assertRaises(ValueError):
+            release.package(self.tag, folder, "owner/project")
+
+    def test_lite_trusts_installer_manifest_only(self):
+        from asoul_vision import assets
+        root = self.root / "runtime"
+        bundled = root / "models"
+        bundled.mkdir(parents=True)
+        write_json(root / "edition.json", release.edition_info("lite"))
+        write_json(bundled / "manifest.json", self.manifest)
+        with patch.object(assets, "ROOT", root), patch.object(assets, "MODEL_DIR", self.source):
+            self.assertEqual(assets.verify_models(self.source), self.manifest)
+            (self.source / RESOURCES[0]).write_bytes(b"untrusted weights")
+            write_manifest(self.source)
+            with self.assertRaises(ValueError):
+                assets.verify_models(self.source)

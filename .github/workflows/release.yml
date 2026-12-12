@@ -1,0 +1,46 @@
+name: Windows release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag with verified ModelScope files for this version
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      PYTHONUTF8: '1'
+      ZV_CPU: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Verify version and run tests without training data
+        run: |
+          uv run --no-sync python -c "import os; from tools.release_inputs import version_tag; assert version_tag() == os.environ['RELEASE_TAG']"
+          if ($LASTEXITCODE -ne 0) { throw "Version check failed" }
+          uv run --no-sync python -m unittest discover -s tests -v
+      - name: Fetch only pinned public model files from ModelScope
+        run: uv run --no-sync python tools/modelscope_models.py --download
+      - name: Install Rust
+        run: rustup toolchain install 1.92.0 --profile minimal
+      - name: Build and sign Lite and Full
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: uv run --no-sync python tools/release_inputs.py $env:RELEASE_TAG --build both --signed
+      - name: Verify both channels and publish seven files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-sync python tools/release_inputs.py $env:RELEASE_TAG --publish

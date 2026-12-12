@@ -1,0 +1,69 @@
+{
+  "productName": "asoul_vision",
+  "version": "0.0.1",
+  "identifier": "io.github.urlyy.asoul-vision",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "overlay",
+        "title": "asoul_vision 识别框",
+        "url": "overlay.html",
+        "visible": false,
+        "transparent": true,
+        "contentProtected": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "focusable": false,
+        "shadow": false
+      },
+      {
+        "label": "main",
+        "title": "asoul_vision",
+        "width": 385,
+        "height": 335,
+        "resizable": false,
+        "maximizable": false
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "bundle/": "runtime/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh",
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMyM0ZDRjJEM0JBNUFGMTUKUldRVnI2VTdMYzgvd3RTbXRvR3dRTFp0ZGFzMmR0MWdNRXI5MkFPRk9lc3k5TUNlcHdhdlMyN2UK",
+      "endpoints": [
+        "https://github.com/urlyy/asoul_vision/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

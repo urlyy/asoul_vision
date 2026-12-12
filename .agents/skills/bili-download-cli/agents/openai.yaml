@@ -1,0 +1,4 @@
+interface:
+  display_name: "B 站视频下载"
+  short_description: "通过哔哩哔哩链接或 BV 号查询分 P，扫码登录后按需下载到指定目录"
+  default_prompt: "用 $bili-download-cli 查看我提供的 B 站 BV 号有哪些下载选项。"

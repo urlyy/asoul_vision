@@ -1,0 +1,395 @@
+const names = {
+  bella: "贝拉kira", diana: "嘉然今天吃什么", eileen: "乃琳Queen",
+  fiona: "心宜不是心仪", gladys: "思诺snow",
+};
+const themeColors = {bella:"#DB7D74",diana:"#E799B0",eileen:"#576690",fiona:"#C93773",gladys:"#7252C0"};
+const main = document.querySelector("main");
+const format = new Intl.NumberFormat("zh-CN");
+const assetVersion = new URL(document.currentScript.src).search;
+const node = (tag, text) => {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  return element;
+};
+
+function chart(outfits) {
+  const figure = node("figure");
+  figure.className = "chart";
+  figure.setAttribute("aria-label", "每位成员各款服装的人物图数，使用左右方向键浏览");
+
+  const header = node("div");
+  header.className = "chart-header";
+  const yLabel = node("span", "图片数（张）");
+  const memberNav = node("div");
+  memberNav.className = "chart-members";
+  memberNav.setAttribute("role", "group");
+  memberNav.setAttribute("aria-label", "定位成员");
+  header.append(yLabel, memberNav);
+
+  const frame = node("div");
+  frame.className = "chart-frame";
+  const scale = node("div");
+  scale.className = "chart-scale";
+  const viewport = node("div");
+  viewport.className = "chart-viewport";
+  const plot = node("div");
+  plot.className = "plot";
+  const tooltip = node("div");
+  tooltip.className = "chart-tooltip";
+  tooltip.setAttribute("aria-hidden", "true");
+  tooltip.hidden = true;
+  viewport.append(plot);
+  frame.append(scale, viewport);
+  figure.append(header, frame, node("figcaption", "成员 × 服装"), tooltip);
+
+  const memberOrder = Object.keys(names);
+  const ordered = [...outfits].sort((a, b) =>
+    memberOrder.indexOf(a.member) - memberOrder.indexOf(b.member)
+      || b.count - a.count
+      || a.name.localeCompare(b.name, "zh-CN")
+  );
+  const max = Math.max(1, ...ordered.map(item => item.count));
+  const target = max / 5;
+  const magnitude = 10 ** Math.floor(Math.log10(target));
+  const step = Math.max(1, [1, 2, 2.5, 5, 10].reduce((best, n) =>
+    Math.abs(n * magnitude - target) < Math.abs(best * magnitude - target) ? n : best
+  ) * magnitude);
+  const divisions = Math.ceil(max / step);
+  const ceiling = divisions * step;
+  plot.style.setProperty("--divisions", divisions);
+  for (let i = 0; i <= divisions; i++) {
+    const tick = node("span", format.format((divisions - i) * step));
+    tick.style.top = (100 * i / divisions) + "%";
+    scale.append(tick);
+  }
+
+  let active;
+  function show(button) {
+    if (active) active.classList.remove("is-highlighted");
+    active = button;
+    button.classList.add("is-highlighted");
+    tooltip.textContent = button.getAttribute("aria-label");
+    tooltip.hidden = false;
+
+    const bounds = figure.getBoundingClientRect();
+    const bar = button.querySelector(".bar-fill").getBoundingClientRect();
+    const center = bar.left - bounds.left + bar.width / 2;
+    const half = tooltip.offsetWidth / 2;
+    tooltip.style.left = Math.max(half, Math.min(center, bounds.width - half)) + "px";
+    tooltip.style.top = Math.max(0, bar.top - bounds.top - tooltip.offsetHeight - 8) + "px";
+  }
+  function hide() {
+    if (active) active.classList.remove("is-highlighted");
+    active = undefined;
+    tooltip.hidden = true;
+  }
+
+  const groups = new Map();
+  const buttons = ordered.map((item, i) => {
+    const button = node("button");
+    button.type = "button";
+    button.className = "chart-bar";
+    if (!groups.has(item.member)) {
+      groups.set(item.member, button);
+      if (i > 0) button.classList.add("member-start");
+    }
+    button.tabIndex = i === 0 ? 0 : -1;
+    button.setAttribute("aria-label", names[item.member] + " × " + item.name + " · " + format.format(item.count) + " 张");
+    const track = node("span");
+    track.className = "bar-track";
+    const bar = node("span");
+    bar.style.setProperty("--height", (100 * item.count / ceiling) + "%");
+    bar.style.setProperty("--theme", themeColors[item.member]);
+    bar.className = item.count ? "bar-fill" : "bar-fill zero";
+    track.append(bar);
+    const label = node("span", item.name);
+    label.className = "bar-label";
+    label.setAttribute("aria-hidden", "true");
+    button.append(track, label);
+    button.onpointerenter = event => { if (event.pointerType === "mouse") show(button); };
+    button.onclick = () => show(button);
+    button.onfocus = () => show(button);
+    button.onblur = hide;
+    plot.append(button);
+    return button;
+  });
+  const jumpButtons = new Map();
+  const entries = [...groups];
+  let current;
+  let jumping = false;
+  function markMember(member) {
+    if (member === current) return;
+    current = member;
+    for (const [id, button] of jumpButtons) {
+      if (id === member) button.setAttribute("aria-current", "true");
+      else button.removeAttribute("aria-current");
+    }
+  }
+  // 成员指示跟随图表左边缘。最后一组常常滚不到左边缘（scrollLeft 会被夹在
+  // 最大值），按「起点 <= scrollLeft」推断就会误判成前一个成员（点「思诺」
+  // 却点亮「心宜」），所以取起点离左边缘最近的一组。
+  function memberAtEdge() {
+    const left = viewport.scrollLeft;
+    return entries.reduce((best, entry) =>
+      Math.abs(entry[1].offsetLeft - left) < Math.abs(best[1].offsetLeft - left) ? entry : best
+    )[0];
+  }
+  for (const [member, start] of groups) {
+    const button = node("button", names[member]);
+    button.type = "button";
+    button.style.setProperty("--theme", themeColors[member]);
+    button.onclick = () => {
+      hide();
+      markMember(member);
+      // 点击带来的这次滚动由成员按钮决定高亮，不要再按滚动位置回推。
+      const before = viewport.scrollLeft;
+      viewport.scrollLeft = start.offsetLeft;
+      jumping = viewport.scrollLeft !== before;
+    };
+    jumpButtons.set(member, button);
+    memberNav.append(button);
+  }
+  markMember(entries[0][0]);
+  plot.addEventListener("pointerleave", event => {
+    // 触屏抬手也会触发 pointerleave，别把刚点出来的数值提示收起。
+    if (event.pointerType && event.pointerType !== "mouse") return;
+    if (buttons.includes(document.activeElement)) show(document.activeElement);
+    else hide();
+  });
+  figure.addEventListener("pointerdown", event => {
+    if (event.pointerType === "touch" && !event.target.closest(".chart-bar")) hide();
+  }, true);
+  plot.addEventListener("keydown", event => {
+    const index = buttons.indexOf(document.activeElement);
+    if (index < 0) return;
+    if (event.key === "Escape") { hide(); return; }
+    const targets = {ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: buttons.length - 1};
+    if (!Object.hasOwn(targets, event.key)) return;
+    event.preventDefault();
+    const next = Math.max(0, Math.min(targets[event.key], buttons.length - 1));
+    buttons[index].tabIndex = -1;
+    buttons[next].tabIndex = 0;
+    buttons[next].focus();
+  });
+  viewport.addEventListener("scroll", () => {
+    if (jumping) {
+      jumping = false;
+    } else {
+      markMember(memberAtEdge());
+    }
+    if (active) {
+      const visible = viewport.getBoundingClientRect();
+      const bar = active.getBoundingClientRect();
+      if (bar.right <= visible.left || bar.left >= visible.right) hide();
+      else show(active);
+    }
+  });
+  return figure;
+}
+
+const home = document.querySelector("#home");
+const dataset = document.querySelector("#dataset");
+const gallery = document.querySelector("#gallery");
+const videos = document.querySelector("#videos");
+const pages = [home, dataset, gallery, videos];
+const order = new Intl.Collator("zh-CN", {numeric: true});
+
+function setPreview(image, outfit) {
+  image.classList.toggle("missing-preview", !outfit.preview);
+  image.src = (outfit.preview ? "media/" + outfit.preview : "logo.png") + assetVersion;
+}
+
+function addCollection(member, outfits) {
+  const section = node("section");
+  section.id = member;
+  section.style.setProperty("--theme", themeColors[member]);
+  const list = node("ul");
+  for (const outfit of outfits) {
+    const item = node("li");
+    const portrait = node("img");
+    portrait.width = 320;
+    portrait.height = 360;
+    portrait.alt = "";
+    portrait.loading = "lazy";
+    setPreview(portrait, outfit);
+    const link = node("a");
+    link.href = encodeURIComponent(outfit.route) + "/";
+    link.setAttribute("aria-label", names[member] + " · " + outfit.name);
+    link.addEventListener("click", () => {
+      history.replaceState({galleryTop: main.scrollTop}, "");
+    });
+    link.append(portrait, outfit.name);
+    item.append(link);
+    list.append(item);
+  }
+  section.append(node("h2", names[member]), list);
+  gallery.append(section);
+}
+
+// 录播清单为空时只预览版式，不生成虚构的视频链接。
+const examples = [
+  ["2025-07-27", "【枝江综艺】2025.7.27 枝江合宿夜【直播录像】"],
+  ["2025-07-19", "【周末歌回】2025.7.19 夏夜点歌台【直播录像】"],
+  ["2025-07-12", "【枝江日常】2025.7.12 今天一起去海边吧！【直播录像】"],
+  ["2025-06-28", "【舞蹈专场】2025.6.28 练习室的周六下午【直播录像】"],
+  ["2025-06-21", "【枝江夜谈】2025.6.21 夏天的第一封来信【直播录像】"],
+  ["2025-06-14", "【枝江综艺】2025.6.14 默契大考验【直播录像】"],
+];
+
+function videoCard(record) {
+  const card = node("li");
+  const link = node(record.bvid ? "a" : "div");
+  if (record.bvid) {
+    link.href = "https://www.bilibili.com/video/" + record.bvid + "/";
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
+  const cover = node("span");
+  cover.className = "video-cover";
+  if (record.cover) {
+    const img = node("img");
+    img.alt = "";
+    img.loading = "lazy";
+    img.src = record.cover + assetVersion;
+    img.onerror = () => img.remove();
+    cover.append(img);
+  }
+  const title = node("span");
+  title.className = "video-title";
+  title.title = record.title;
+  // 结尾的短标签整体换行，避免只剩一个字和右括号。
+  const tag = record.title.match(/【[^【】]{1,8}】$/);
+  if (tag) title.append(record.title.slice(0, tag.index), node("span", tag[0]));
+  else title.textContent = record.title;
+  link.append(cover, title);
+
+  const info = node("div");
+  info.className = "video-meta";
+  const [year, month, day] = record.date.slice(0, 10).split("-");
+  const time = node("time", year + "年" + Number(month) + "月" + Number(day) + "日");
+  time.dateTime = record.date.slice(0, 10);
+  info.append(node("span", record.up), " · ", time);
+  card.append(link, info);
+  return card;
+}
+
+function showVideos(item, demo) {
+  // 从图鉴进入时复用历史记录里的滚动位置，独立打开时使用普通链接。
+  if (document.referrer === new URL(".", document.baseURI).href && history.length > 1) {
+    videos.querySelector(".gallery-back").addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      history.back();
+    });
+  }
+  const count = item.video_count;
+  document.title = names[item.member] + " · " + item.name + " | asoul_vision";
+  videos.style.setProperty("--theme", themeColors[item.member]);
+  setPreview(videos.querySelector("header img"), item);
+  videos.querySelector("h1").textContent = item.name;
+  videos.querySelector("header p").textContent = names[item.member] + " · " + (demo ? "录播示例" : count + " 场录播");
+  const grid = videos.querySelector(".video-grid");
+  const more = document.querySelector("#more");
+  if (demo) {
+    for (const [date, title] of examples) grid.append(videoCard({title, date, up: "示例录播室"}));
+    return;
+  }
+  if (!count) {
+    videos.querySelector(".empty").hidden = false;
+    return;
+  }
+  let page = 1;
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) loadPage();
+  }, {root: main, rootMargin: "0px 0px 160px"});
+
+  async function loadPage() {
+    if (more.disabled || grid.childElementCount >= count) return;
+    observer.disconnect();
+    more.hidden = false;
+    more.disabled = true;
+    more.textContent = "加载中…";
+    try {
+      const response = await fetch("media/videos/" + item.id + "/" + page + ".json" + assetVersion);
+      if (!response.ok) throw Error("录播加载失败");
+      const records = await response.json();
+      if (!records.length) throw Error("录播列表为空");
+      grid.append(...records.map(videoCard));
+      page++;
+      more.hidden = grid.childElementCount >= count;
+      more.textContent = "加载更多";
+      if (!more.hidden) observer.observe(more);
+    } catch {
+      more.textContent = "加载失败，点击重试";
+    } finally {
+      more.disabled = false;
+    }
+  }
+  more.onclick = loadPage;
+  loadPage();
+}
+
+function navigate() {
+  const id = location.hash.slice(1);
+  const page = id === "dataset" ? dataset : id === "gallery" || Object.hasOwn(names, id) ? gallery : home;
+  for (const section of pages) section.hidden = section !== page;
+  for (const link of document.querySelectorAll("nav a.home")) {
+    if (link.hash === "#" + page.id) {
+      link.setAttribute("aria-current", "page");
+      document.title = "asoul_vision · " + link.textContent;
+    } else link.removeAttribute("aria-current");
+  }
+  // 图鉴在清单加载后才有高度，浏览器后退时要等到这里再恢复滚动位置。
+  if (page === gallery && history.state?.galleryTop != null) main.scrollTop = history.state.galleryTop;
+  else if (Object.hasOwn(names, id)) document.getElementById(id).scrollIntoView();
+  else main.scrollTop = 0;
+}
+
+async function start() {
+  const response = await fetch("media/catalog.json" + assetVersion);
+  if (!response.ok) throw Error("图鉴加载失败");
+  const data = await response.json();
+  const current = data.outfits.find(item => item.id === document.body.dataset.outfit);
+  if (current) {
+    document.querySelector('nav a[href="#gallery"]').setAttribute("aria-current", "page");
+    home.hidden = true;
+    videos.hidden = false;
+    showVideos(current, data.outfits.every(item => !item.video_count));
+    return;
+  }
+
+  data.outfits.sort((a, b) => order.compare(a.name, b.name));
+  const people = data.outfits.reduce((sum, item) => sum + item.count, 0);
+  const covered = data.outfits.filter(item => item.count > 0);
+  const members = new Set(covered.map(item => item.member));
+  document.querySelector("#image-total").textContent = format.format(data.images);
+  document.querySelector("#coverage").textContent =
+    "共 " + format.format(people) + " 个人物标注，覆盖 " + members.size +
+    " 位成员的 " + covered.length + " 款服装。";
+  if (data.outfits.length) dataset.append(chart(data.outfits));
+  for (const member of Object.keys(names)) {
+    addCollection(member, data.outfits.filter(item => item.member === member));
+  }
+  window.addEventListener("hashchange", navigate);
+  navigate();
+}
+
+async function loadFonts() {
+  try {
+    await Promise.all([
+      document.fonts.load('400 1em "Guide WenKai"'),
+      document.fonts.load('700 1em "Guide WenKai"'),
+    ]);
+    await document.fonts.ready;
+  } catch {
+    // 任一字重失败就固定使用系统字体，避免另一份字体稍后替换文字。
+    document.documentElement.classList.add("font-fallback");
+  }
+}
+
+const contentReady = start().catch(() => {
+  document.querySelector("#loading-error").hidden = false;
+});
+Promise.all([contentReady, loadFonts()]).then(() => {
+  document.documentElement.classList.remove("loading");
+});

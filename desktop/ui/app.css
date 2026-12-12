@@ -1,0 +1,78 @@
+:root {
+  color: #202020;
+  background: #fff;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+
+main { box-sizing: border-box; min-height: 100vh; padding: 16px; display: flex; flex-direction: column; }
+body { margin: 0; }
+.settings { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 12px; }
+label { text-align: left; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+select { width: 100%; min-width: 0; padding: 4px 6px; background: #fff; color: #202020; border: 1px solid #b9b9b9; font: inherit; }
+#recognition { width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 4px; background: #1759b8; color: #fff; font: inherit; cursor: pointer; }
+#recognition.running { background: #b52232; }
+#recognition:hover:not(:disabled) { filter: brightness(.9); }
+#recognition:focus-visible { outline: 2px solid #1b1b1b; outline-offset: 2px; }
+#recognition:disabled { background: #dedede; color: #555; cursor: default; }
+p { margin: 8px 0 0; color: #444; overflow-wrap: anywhere; }
+.recognition-state { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+#recognition-percent { color: #1759b8; font-size: 12px; font-variant-numeric: tabular-nums; }
+#recognition-meter {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -7px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e5edf7;
+}
+#recognition-meter::before {
+  content: '';
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #1759b8;
+  transform: scaleX(var(--progress, 0));
+  transform-origin: left;
+  transition: transform 180ms ease-out;
+}
+.download-dots {
+  display: inline-block;
+  font-family: monospace;
+  animation: download-dots 1.2s step-end infinite;
+}
+@keyframes download-dots {
+  0% { clip-path: inset(0 66.67% 0 0); }
+  33.33% { clip-path: inset(0 33.33% 0 0); }
+  66.67% { clip-path: inset(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #recognition-meter::before { transition: none; }
+  .download-dots { animation: none; }
+}
+@media (forced-colors: active) {
+  #recognition-meter { forced-color-adjust: none; background: GrayText; }
+  #recognition-meter::before { background: Highlight; }
+}
+footer { margin-top: auto; padding-top: 12px; }
+#error { color: #9a2020; }
+#model-help { margin-top: 8px; padding: 9px 10px; border-radius: 5px; background: #eef5ff; }
+#model-instructions { margin: 0; font-size: 13px; color: #193f6e; }
+#model-help .actions { margin-top: 8px; flex-wrap: wrap; }
+#model-help button { flex: 1 0 auto; background: #fff; color: #1759b8; border: 1px solid #9ab5da; border-radius: 4px; cursor: pointer; }
+#model-help button:hover:not(:disabled) { background: #daeaff; }
+#model-help button:disabled { color: #666; border-color: #ccc; cursor: default; }
+progress { width: 100%; margin-top: 6px; accent-color: #1759b8; }
+.actions { display: flex; gap: 8px; margin-top: 12px; }
+.actions:has(> #update[hidden]) { display: none; }
+.advanced-settings { margin-top: 12px; }
+.advanced-settings summary { cursor: pointer; }
+.advanced-settings label { margin-top: 8px; }
+.actions button { padding: 4px 8px; font: inherit; }
+.actions .text-link {
+  border: 0;
+  background: transparent;
+  color: #1759b8;
+  text-decoration: underline;
+  cursor: pointer;
+}

@@ -1,0 +1,139 @@
+const members = {
+  bella: ['贝拉', '#DB7D74'],
+  diana: ['嘉然', '#E799B0'],
+  eileen: ['乃琳', '#576690'],
+  fiona: ['心宜', '#C93773'],
+  gladys: ['思诺', '#7252C0'],
+};
+
+const canvas = document.querySelector('#boxes');
+const draw = canvas.getContext('2d');
+
+function render({ width, height, people }) {
+  if (!(width > 0 && height > 0)) return;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  draw.clearRect(0, 0, width, height);
+
+  const scale = window.devicePixelRatio || 1;
+  const padding = 6 * scale;
+  const textHeight = 15 * scale;
+  draw.font = `600 ${15 * scale}px "Microsoft YaHei UI", system-ui, sans-serif`;
+  draw.textBaseline = 'middle';
+  for (const person of people) {
+    if (!Object.hasOwn(members, person.member) || person.box?.length !== 4) continue;
+    const [name, color] = members[person.member];
+    draw.globalAlpha = person.opacity;
+    const [x, y, right, bottom] = person.box;
+    const label = `${name} · ${person.outfit || '衣服未知'}`;
+    draw.lineWidth = 2.5 * scale;
+    draw.strokeStyle = color;
+    draw.strokeRect(x, y, right - x, bottom - y);
+
+    const left = Math.max(0, x) + padding;
+    const top = Math.max(0, y) + padding + textHeight / 2;
+    const textWidth = Math.min(right, width) - left - padding;
+    if (textWidth <= 0 || top + textHeight / 2 > Math.min(bottom, height)) continue;
+    draw.lineWidth = 3 * scale;
+    draw.lineJoin = 'round';
+    draw.strokeStyle = 'rgba(0,0,0,.85)';
+    draw.strokeText(label, left, top, textWidth);
+    draw.fillStyle = '#fff';
+    draw.fillText(label, left, top, textWidth);
+  }
+  draw.globalAlpha = 1;
+}
+
+let tracks = new Map();
+let pending = new Map();
+let latestFrame;
+let lastReceived = 0;
+let lastPaint = 0;
+let animation = null;
+
+function nearbyTrack(person, now) {
+  const [x, y, right, bottom] = person.box;
+  const matches = [];
+  for (const [id, track] of tracks) {
+    if (track.person.member !== person.member ||
+        now - (track.missingAt ?? now) >= 230) continue;
+    const [a, b, r, s] = track.person.box;
+    const intersection = Math.max(0, Math.min(right, r) - Math.max(x, a)) *
+                         Math.max(0, Math.min(bottom, s) - Math.max(y, b));
+    const smaller = Math.min((right - x) * (bottom - y), (r - a) * (s - b));
+    const close = Math.abs(x + right - a - r) <= .6 * Math.max(right - x, r - a) &&
+                  Math.abs(y + bottom - b - s) <= .6 * Math.max(bottom - y, s - b);
+    if (intersection >= .55 * smaller && close) matches.push(id);
+  }
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function paint(now) {
+  const blend = 1 - Math.exp(-Math.max(0, now - lastPaint) / 70);
+  lastPaint = now;
+  let moving = false;
+  const people = [];
+  for (const [id, track] of tracks) {
+    const { person } = track;
+    if (track.missingAt !== undefined) {
+      const elapsed = now - track.missingAt;
+      if (elapsed >= 230) {
+        tracks.delete(id);
+        continue;
+      }
+      moving = true;
+      people.push({ ...person, box: track.box, opacity: Math.min(1, (230 - elapsed) / 80) });
+      continue;
+    }
+    track.box = track.box.map((edge, index) => {
+      const target = person.box[index];
+      const gap = target - edge;
+      if (Math.abs(gap) <= 0.5) return target;
+      moving = true;
+      return edge + gap * blend;
+    });
+    people.push({ ...person, box: track.box, opacity: 1 });
+  }
+  render({ ...latestFrame, people });
+  animation = moving ? requestAnimationFrame(paint) : null;
+}
+
+await window.__TAURI__.event.listen('recognition-frame', ({ payload }) => {
+  const now = performance.now();
+  if (now - lastReceived > 500 || payload.width !== latestFrame?.width ||
+      payload.height !== latestFrame?.height ||
+      payload.scene_generation !== latestFrame?.scene_generation) {
+    tracks.clear();
+    pending.clear();
+  }
+  latestFrame = payload;
+  lastReceived = now;
+  const next = new Map();
+  const waiting = new Map();
+  const replaced = new Set();
+  for (const person of payload.people) {
+    if (!Object.hasOwn(members, person.member) || person.box?.length !== 4) continue;
+    const previous = tracks.get(person.track_id);
+    if (!previous) {
+      const neighbor = nearbyTrack(person, now);
+      if (neighbor !== null && pending.get(person.track_id) !== neighbor) {
+        waiting.set(person.track_id, neighbor);
+        continue;
+      }
+      if (neighbor !== null) replaced.add(neighbor);
+    }
+    const box = previous?.person.member === person.member ? previous.box : person.box;
+    next.set(person.track_id, { person, box });
+  }
+  // Give visible results priority when the overlay is already at capacity.
+  for (const [id, track] of tracks) {
+    if (next.size >= 10) break;
+    if (!next.has(id) && !replaced.has(id)) next.set(id, { ...track, missingAt: track.missingAt ?? now });
+  }
+  tracks = next;
+  pending = waiting;
+  if (animation === null) {
+    lastPaint = now;
+    animation = requestAnimationFrame(paint);
+  }
+});

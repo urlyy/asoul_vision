@@ -1,0 +1,177 @@
+"""Build the public outfit guide and paginated recording indexes without training data."""
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+# GitHub Pages runs this file directly without installing the inference stack.
+ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT / "src"))
+
+from asoul_vision.catalog import load_outfits  # noqa: E402
+
+SITE = ROOT / "site"
+CATALOG = ROOT / "catalog/outfits.json"
+ASSETS = (
+    "gallery.js",
+    "style.css",
+    "logo.png",
+    "github.svg",
+    "media/scene-1-annotated.webp",
+    "fonts/guide-regular.woff2",
+    "fonts/guide-bold.woff2",
+    "fonts/OFL.txt",
+)
+PAGE_SIZE = 12
+
+
+def public_catalog():
+    """Join public counts to stable IDs. No training data is needed for a site build."""
+    roster = load_outfits(CATALOG)
+    stats = json.loads((SITE / "stats.json").read_text(encoding="utf-8"))
+    if not isinstance(stats, dict) or set(stats) != {"images", "counts"}:
+        raise ValueError("Expected only images and counts in site/stats.json")
+    images, counts = stats["images"], stats["counts"]
+    if type(images) is not int or images < 0 or not isinstance(counts, dict):
+        raise ValueError("Invalid public image statistics")
+    for key, count in counts.items():
+        if key not in roster or type(count) is not int or count < 0:
+            raise ValueError(f"Unknown outfit or invalid sample count: {key}")
+    outfits = []
+    for key, item in roster.items():
+        preview = SITE / "media" / f"{key}.webp"
+        outfits.append(
+            dict(item, count=counts.get(key, 0), preview=preview.name if preview.is_file() else None)
+        )
+    return {"images": images, "outfits": outfits}
+
+
+def recording_pages(outfits):
+    videos = {item["id"]: [] for item in outfits}
+    seen = set()
+    for record in json.loads((SITE / "recordings.json").read_text(encoding="utf8")):
+        bvid = record["bvid"]
+        if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid) or bvid in seen:
+            raise ValueError(f"Invalid or duplicate video: {bvid}")
+        seen.add(bvid)
+        date = record["date"]
+        datetime.strptime(date, "%Y-%m-%dT%H:%M" if "T" in date else "%Y-%m-%d")
+        if not record["title"].strip() or not record["up"].strip():
+            raise ValueError(f"Missing title or uploader: {bvid}")
+        for key in set(record["outfits"]):
+            if key not in videos:
+                raise ValueError(f"Unknown outfit {key} for {bvid}")
+            cover = next(
+                (
+                    f"covers/{key}/{bvid}.{ext}"
+                    for ext in ("webp", "jpg", "jpeg", "png")
+                    if (SITE / "covers" / key / f"{bvid}.{ext}").is_file()
+                ),
+                None,
+            )
+            videos[key].append(
+                dict(bvid=bvid, title=record["title"], up=record["up"], date=date, cover=cover)
+            )
+    for entries in videos.values():
+        entries.sort(key=lambda entry: entry["date"], reverse=True)
+    return videos
+
+
+def encode_json(data):
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf8")
+
+
+def write_pages(staging):
+    catalog = public_catalog()
+    assets = hashlib.sha256()
+
+    def write(name, data):
+        assets.update(name.encode("utf8"))
+        assets.update(data)
+        path = staging / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+    for name in ASSETS:
+        write(name, (SITE / name).read_bytes())
+
+    videos = recording_pages(catalog["outfits"])
+    for item in catalog["outfits"]:
+        key = item["id"]
+        item["route"] = key
+        if item["preview"]:
+            name = "media/" + item["preview"]
+            write(name, (SITE / name).read_bytes())
+        entries = videos[key]
+        item["video_count"] = len(entries)
+        for entry in entries:
+            if entry["cover"]:
+                write(entry["cover"], (SITE / entry["cover"]).read_bytes())
+        for start in range(0, len(entries), PAGE_SIZE):
+            page = start // PAGE_SIZE + 1
+            write(f"media/videos/{key}/{page}.json", encode_json(entries[start : start + PAGE_SIZE]))
+    write("media/catalog.json", encode_json(catalog))
+
+    revision = assets.hexdigest()[:12]
+    template = (SITE / "index.html").read_text(encoding="utf8")
+    for name in ASSETS:
+        template = template.replace(f'"{name}"', f'"{name}?v={revision}"')
+    (staging / "index.html").write_text(template, encoding="utf8")
+    nested = template.replace("<head>", '<head>\n  <base href="../">', 1)
+    for item in catalog["outfits"]:
+        folder = staging / item["route"]
+        folder.mkdir()
+        page = nested.replace("<body>", f'<body data-outfit="{item["id"]}">', 1)
+        (folder / "index.html").write_text(page, encoding="utf8")
+
+
+def rename_directory(source: Path, target: Path) -> None:
+    # On Windows, a server or indexer can briefly hold a newly written file open.
+    for delay in (0.05, 0.1, 0.2, 0.4):
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            time.sleep(delay)
+    source.rename(target)
+
+
+def build(output: Path) -> None:
+    output = Path(output).resolve()
+    if output == SITE or output in SITE.parents or SITE in output.parents:
+        raise ValueError("Use a separate output directory, e.g. dist/site")
+    if (
+        output.exists()
+        and any(output.iterdir())
+        and not all((output / name).is_file() for name in ("index.html", "gallery.js", "media/catalog.json"))
+    ):
+        raise ValueError(f"Expected an empty directory or an existing gallery build: {output}")
+
+    # Replace the whole previous build so retired routes and sample sheets cannot
+    # survive a rebuild. Never copy unlisted files from the source directory.
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        staging = Path(tmp) / "site"
+        write_pages(staging)
+        previous = Path(tmp) / "previous"
+        if output.exists():
+            rename_directory(output, previous)
+        try:
+            rename_directory(staging, output)
+        except OSError:
+            if previous.exists():
+                rename_directory(previous, output)
+            raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    build(parser.parse_args().output)

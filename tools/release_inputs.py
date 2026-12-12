@@ -1,0 +1,211 @@
+"""Stage only the pinned model set, then verify the exact Windows release assets."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from asoul_vision.assets import digest, verify_models, write_json  # noqa: E402
+from asoul_vision.catalog import load_outfits  # noqa: E402
+
+MODELS = ROOT / "models"
+MODEL_REPO = "urlyydesu/asoul_vision"
+EDITIONS = ("full", "lite")
+
+
+NSIS_LIMIT = 2**31
+MIB = 2**20
+
+
+def check_size(bundle, executable):
+    # The solid LZMA builder first collects the uncompressed payload. Leave room for
+    # headers, the uninstaller and the WebView bootstrapper, which are not counted.
+    payload = sum(p.stat().st_size for p in bundle.rglob("*") if p.is_file())
+    app = executable.stat().st_size if executable.is_file() else 0
+    remaining = NSIS_LIMIT - payload - app
+    print(f"NSIS payload {(payload+app)/MIB:.1f} MiB, nominal headroom {remaining/MIB:.1f} MiB"
+          + ("" if app else " (app executable not built yet)"))
+    if remaining <= 0:
+        raise ValueError("Uncompressed input exceeds the NSIS data block limit")
+    if remaining < 32*MIB:
+        print("Warning: low NSIS headroom. Check final installer size.", file=sys.stderr)
+    return remaining
+
+
+def version_tag():
+    def toml(name):
+        return tomllib.loads((ROOT / name).read_text("utf8"))
+
+    def locked(name, package):
+        return next(row["version"] for row in toml(name)["package"] if row["name"] == package)
+
+    version = toml("pyproject.toml")["project"]["version"]
+    versions = {version, locked("uv.lock", "asoul-vision"), toml("desktop/Cargo.toml")["package"]["version"],
+                locked("desktop/Cargo.lock", "asoul_vision"),
+                json.loads((ROOT / "desktop/tauri.conf.json").read_text("utf8"))["version"]}
+    if len(versions) != 1 or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError(f"Inconsistent release versions {sorted(versions)}")
+    return "v" + version
+
+
+
+def edition_info(edition, repo=MODEL_REPO):
+    if edition not in EDITIONS:
+        raise ValueError("Unknown installer edition")
+    if not re.fullmatch(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*", repo, re.ASCII) or ".." in repo:
+        raise ValueError("Expected a public ModelScope owner/name")
+    return {"edition": edition, "version": version_tag()[1:], "repo": repo}
+
+
+def installer_name(tag, edition):
+    return f"asoul_vision_{tag[1:]}_{edition}_x64-setup.exe"
+
+
+def updater(edition):
+    return "latest-lite.json" if edition == "lite" else "latest.json"
+
+
+def outputs(tag):
+    names = []
+    for edition in EDITIONS:
+        exe = installer_name(tag, edition)
+        names.extend((exe, exe + ".sig", updater(edition)))
+    return (*names, "SHA256SUMS.txt")
+
+
+def validate_assets(names, tag, *, complete=False):
+    allowed = set(outputs(tag))
+    if extra := set(names) - allowed:
+        raise ValueError(f"Unexpected assets on release {tag} {sorted(extra)}")
+    if complete and (missing := allowed - set(names)):
+        raise ValueError(f"Release is incomplete {sorted(missing)}")
+
+
+def tauri_config(edition, signed):
+    base = json.loads((ROOT / "desktop/tauri.conf.json").read_text("utf8"))
+    endpoint = base["plugins"]["updater"]["endpoints"][0].rsplit("/", 1)[0]
+    bundle = {"createUpdaterArtifacts": signed}
+    # Speed up local, unsigned Full builds. Published packages keep solid LZMA.
+    if edition == "full" and not signed:
+        bundle["windows"] = {"nsis": {"compression": "zlib"}}
+    return {"bundle": bundle,
+            "plugins": {"updater": {"endpoints": [f"{endpoint}/{updater(edition)}"]}}}
+
+
+def build(tag, edition, signed, folder):
+    if signed and not os.environ.get("TAURI_SIGNING_PRIVATE_KEY"):
+        raise ValueError("Signed builds require the updater signing key")
+    desktop = ROOT / "desktop"
+    subprocess.run([sys.executable, "tools/bundle.py", "--edition", edition], cwd=ROOT, check=True)
+    bundle = desktop / "bundle"
+    if (bundle / "dataset").exists() or (bundle / "asoul_vision/dataset").exists():
+        raise ValueError("Unexpected training data in bundle")
+    if edition == "lite":
+        if {p.name for p in (bundle / "models").iterdir()} != {"manifest.json"} or list(bundle.rglob("*.onnx")):
+            raise ValueError("Lite must not contain model weights")
+    else:
+        verify_models(bundle / "models")
+        env = dict(os.environ, PYTHONPATH=str(bundle), ZV_HOME=str(bundle), ZV_CPU="1")
+        subprocess.run([sys.executable, "-B", "-m", "asoul_vision", "predict", "probe.webp"],
+                       cwd=bundle, env=env, check=True)
+    with TemporaryDirectory() as tmp:
+        config = Path(tmp) / "edition.json"
+        write_json(config, tauri_config(edition, signed))
+        subprocess.run([shutil.which("npx") or "npx", "--yes", "--package=@tauri-apps/cli@2.13.0",
+                        "--", "tauri", "build", "--bundles", "nsis", "--config", str(config)],
+                       cwd=desktop, check=True)
+    app = desktop / "target/release"
+    check_size(bundle, app / "asoul_vision.exe")
+    installer = app / "bundle/nsis" / f"asoul_vision_{tag[1:]}_x64-setup.exe"
+    if not 0 < installer.stat().st_size < NSIS_LIMIT:
+        raise ValueError("Installer is empty or exceeds GitHub's asset limit")
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / installer_name(tag, edition)
+    target.with_suffix(".exe.sig").unlink(missing_ok=True)
+    shutil.copy2(installer, target)
+    if signed:
+        shutil.copy2(installer.with_suffix(".exe.sig"), target.with_suffix(".exe.sig"))
+    print(f"{target}: {target.stat().st_size:,} bytes")
+
+
+def package(tag, folder, repo):
+    """Require both signatures before writing either channel. Never glob release files."""
+    signatures = {}
+    for edition in EDITIONS:
+        name = installer_name(tag, edition)
+        if not 0 < (folder / name).stat().st_size < NSIS_LIMIT:
+            raise ValueError(f"Invalid installer size for {name}")
+        signature = (folder / (name + ".sig")).read_text("utf8").strip()
+        if not signature:
+            raise ValueError(f"Missing updater signature for {name}")
+        signatures[edition] = signature
+    for edition in EDITIONS:
+        url = f"https://github.com/{repo}/releases/download/{tag}/{installer_name(tag, edition)}"
+        write_json(folder / updater(edition), {"version": tag[1:], "platforms": {
+            "windows-x86_64": {"signature": signatures[edition], "url": url}}})
+    *files, sums = [folder / name for name in outputs(tag)]
+    sums.write_text("".join(f"{digest(file)}  {file.name}\n" for file in files), encoding="utf8")
+    return [*files, sums]
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", "release", *map(str, args)], text=True, encoding="utf8")
+
+
+def assets(tag, *, complete=False):
+    data = json.loads(gh("view", tag, "--json", "assets,isDraft"))
+    if not data["isDraft"]:
+        raise ValueError(f"Will not edit a published release {tag}")
+    files = {a["name"]: a for a in data["assets"]}
+    validate_assets(files, tag, complete=complete)
+    return files
+
+
+def publish(tag, folder):
+    files = package(tag, folder, os.environ["GITHUB_REPOSITORY"])
+    releases = json.loads(gh("list", "--limit", "100", "--json", "tagName"))
+    if tag not in {r["tagName"] for r in releases}:
+        gh("create", tag, "--verify-tag", "--draft", "--title", f"asoul_vision {tag}", "--generate-notes")
+    assets(tag)
+    gh("upload", tag, *files, "--clobber")
+    remote = assets(tag, complete=True)
+    for file in files:
+        if remote[file.name]["size"] != file.stat().st_size:
+            raise ValueError(f"Incomplete upload {file.name}")
+        if remote[file.name].get("digest") and remote[file.name]["digest"] != "sha256:" + digest(file):
+            raise ValueError(f"Upload checksum mismatch {file.name}")
+    gh("edit", tag, "--draft=false", "--latest")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("tag", nargs="?", default=version_tag())
+    group = cli.add_mutually_exclusive_group(required=True)
+    group.add_argument("--local", action="store_true", help="Offline preflight only")
+    group.add_argument("--build", choices=(*EDITIONS, "both"), help="Build Windows NSIS packages")
+    group.add_argument("--publish", action="store_true", help="Publish both signed channels to a GitHub draft")
+    cli.add_argument("--signed", action="store_true", help="Sign update installers with the configured key")
+    args = cli.parse_args()
+    if args.tag != version_tag():
+        cli.error(f"Expected {version_tag()}")
+    load_outfits(ROOT / "catalog/outfits.json")
+    folder = ROOT / "dist/release" / args.tag
+    if args.local:
+        verify_models(MODELS)
+        print(args.tag, *outputs(args.tag), sep="\n")
+    elif args.publish:
+        publish(args.tag, folder)
+    else:
+        for edition in (("lite", "full") if args.build == "both" else (args.build,)):
+            build(args.tag, edition, args.signed, folder)
+
+
+if __name__ == "__main__":
+    main()
