@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .adaptive import AdaptiveSession, device_summary, enable_adaptive
 from .assets import ROOT
 from .data import rgb
 from .pipeline import Pipeline
@@ -226,7 +227,7 @@ def worker(output):
                         width=w,
                         height=h,
                         scene_generation=live.scene_generation,
-                        device=device,
+                        device=device_summary(live.pipeline) if isinstance(live.pipeline.joint, AdaptiveSession) else device,
                         device_name=device_name,
                     )
                     if action != "overlay":
@@ -252,6 +253,8 @@ def worker(output):
         monitor.close()
         if live:
             live.close()
+            if isinstance(live.pipeline.joint, AdaptiveSession):
+                live.pipeline.probe_pool.shutdown(wait=True, cancel_futures=True)
 
 
 def load_worker_pipeline():
@@ -260,6 +263,8 @@ def load_worker_pipeline():
     try:
         pipeline = Pipeline()
         pipeline.predict(rgb(ROOT / "probe.webp"))
+        if os.environ.get("ZV_DEVICE", "auto") == "auto":
+            enable_adaptive(pipeline)
         return pipeline
     except Exception:
         if os.environ.get("ZV_DEVICE") == "gpu":

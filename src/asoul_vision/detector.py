@@ -57,7 +57,7 @@ def session(name, *, use_gpu=True):
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     providers = ["CPUExecutionProvider"]
     force_cpu = os.environ.get("ZV_CPU") == "1"
-    require_cuda = os.environ.get("ZV_REQUIRE_CUDA") == "1" and not force_cpu
+    require_cuda = use_gpu and not force_cpu and os.environ.get("ZV_REQUIRE_CUDA") == "1"
     cuda = use_gpu and not force_cpu and _cuda_available()
     if require_cuda and not cuda:
         raise RuntimeError(f"{name} 无法使用 CUDA。请检查 NVIDIA 显卡和驱动。")

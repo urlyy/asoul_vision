@@ -450,6 +450,7 @@ fn set_recognition(
 fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Arc<AtomicU64>) {
     let mut worker: Option<Worker> = None;
     let mut device = String::from("auto");
+    let mut last_device = String::new();
     let (mut revision, mut action, mut showing) = (0, None, false);
     loop {
         let command = if action.is_some() {
@@ -504,6 +505,13 @@ fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Ar
         }
         match result {
             Ok(frame) => {
+                let active = frame["device"].as_str().unwrap_or_default();
+                if showing && active != last_device {
+                    let _ = app.emit_to("main", "recognition-status", json!({"stage": "device", "device": active}));
+                }
+                if active != last_device {
+                    last_device = active.to_owned();
+                }
                 if !showing {
                     write_log(
                         "recognition.log",

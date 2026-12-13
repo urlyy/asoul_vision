@@ -162,11 +162,23 @@ async function setRecognition() {
   }
 }
 
+function recognitionStatus(value) {
+  if (!value) return '识别中';
+  const details = value === 'CPU' || value === 'GPU'
+    ? `检测模型(${value}) · 分类模型(${value})`
+    : value;
+  return `识别中 · ${details}`;
+}
+
 await event.listen('recognition-status', ({ payload }) => {
+  if (payload.stage === 'device') {
+    if (recognizing && !starting) status.textContent = recognitionStatus(payload.device);
+    return;
+  }
   if (!starting) return;
   if (payload.stage === 'ready') {
     setStarting(false, true);
-    status.textContent = ['识别中', payload.device].filter(Boolean).join(' · ');
+    status.textContent = recognitionStatus(payload.device);
     if (driverCudaVersion) {
       cudaNotice.textContent = `GPU识别需要CUDA 12。当前电脑的显卡驱动最高支持CUDA ${driverCudaVersion}，已切换到CPU识别。`;
       cudaNotice.hidden = false;

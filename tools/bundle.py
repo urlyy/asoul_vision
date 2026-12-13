@@ -64,7 +64,7 @@ shutil.copy2(root / "tools/desktop_bootstrap.py", bundle / "desktop_bootstrap.py
 runtime = bundle / "asoul_vision"
 source = root / "src/asoul_vision"
 (runtime / "cli").mkdir(parents=True)
-for module in ("__init__", "__main__", "cli/__init__", "assets", "catalog", "data", "cascade",
+for module in ("__init__", "__main__", "cli/__init__", "assets", "adaptive", "catalog", "data", "cascade",
                "detector", "live", "pair_rescue", "pipeline", "screen_capture", "temporal", "tracking", "video"):
     shutil.copy2(source / f"{module}.py", runtime / f"{module}.py")
 (bundle / "models").mkdir()
