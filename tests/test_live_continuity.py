@@ -9,6 +9,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 
+from asoul_vision import coreml
+from asoul_vision.adaptive import AdaptiveSession
+from asoul_vision.cli import main
 from asoul_vision.live import Live, _worker_reply, load_worker_pipeline, worker
 from asoul_vision.temporal import OutfitHistory
 from asoul_vision.tracking import Tracks
@@ -49,6 +52,21 @@ class LiveContinuity(unittest.TestCase):
         self.live = Live(self.pipe, asynchronous=False)
         self.live.temporal = True
         self.addCleanup(self.live.close)
+
+    def test_one_screen_frame_returns_the_classification_and_releases_capture(self):
+        self.pipe.detector.strong = [(self.box, 0.9)]
+        with (
+            patch("asoul_vision.pipeline.Pipeline", return_value=self.pipe),
+            patch("asoul_vision.screen_capture.MonitorCapture") as monitor,
+            patch("sys.stdout", new_callable=StringIO) as out,
+        ):
+            monitor.return_value.grab.return_value = self.image
+            self.assertEqual(main(["screen", "--frames", "1"]), 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual((result["width"], result["height"]), (160, 100))
+        self.assertEqual(result["people"][0]["outfit_id"], "coat")
+        monitor.return_value.grab.assert_called_once_with()
+        monitor.return_value.close.assert_called_once_with()
 
     def test_weak_box_requires_verification_and_never_refreshes_a_track(self):
         self.pipe.detector.weak = [(self.box, 0.3)]
@@ -221,7 +239,7 @@ class WorkerReplies(unittest.TestCase):
         out = StringIO()
         commands = StringIO("overlay -1920 0 0 1080\npause\n")
         with (
-            patch.dict(os.environ, ZV_DESKTOP="1"),
+            patch.dict(os.environ, ZV_DESKTOP="1", ZV_DEVICE="cpu"),
             patch("asoul_vision.live.ctypes"),
             patch("asoul_vision.live.sys.stdin", commands),
             patch("asoul_vision.live.MonitorCapture") as monitor,
@@ -234,7 +252,7 @@ class WorkerReplies(unittest.TestCase):
             worker(out)
         load.assert_called_once_with()
         monitor.return_value.grab.assert_called_once_with((-1920, 0, 0, 1080))
-        monitor.return_value.close.assert_called_once()
+        self.assertEqual(monitor.return_value.close.call_count, 2)  # Pause and exit.
         self.assertEqual(
             list(map(json.loads, out.getvalue().splitlines())),
             [
@@ -246,6 +264,23 @@ class WorkerReplies(unittest.TestCase):
                 {"paused": True},
             ],
         )
+
+    def test_desktop_worker_keeps_screen_permission_instructions(self):
+        out = StringIO()
+        message = "请在系统设置中允许屏幕录制。"
+        with (
+            patch.dict(os.environ, ZV_DESKTOP="1"),
+            patch("asoul_vision.live.ctypes"),
+            patch("asoul_vision.live.sys.stdin", StringIO("overlay 0 0 160 100\n")),
+            patch("asoul_vision.live.sys.stderr", StringIO()),
+            patch("asoul_vision.live.MonitorCapture") as monitor,
+            patch("asoul_vision.live.load_worker_pipeline") as load,
+        ):
+            load.return_value.joint.get_providers.return_value = ["CPUExecutionProvider"]
+            monitor.return_value.grab.side_effect = PermissionError(message)
+            worker(out)
+        self.assertEqual(json.loads(out.getvalue().splitlines()[-1]), {"error": message})
+        monitor.return_value.close.assert_called_once_with()
 
     def test_cuda_probe_falls_back_only_in_auto_mode(self):
         for device in ("auto", "gpu"):
@@ -279,6 +314,72 @@ class WorkerReplies(unittest.TestCase):
             stream.write.side_effect = OSError(5, "I/O error")
             with self.assertRaises(OSError):
                 _worker_reply(stream, {}, True)
+
+
+class CoreMLWorker(unittest.TestCase):
+    def setUp(self):
+        gpu = self.gpu = Mock()
+        for model in (
+            gpu.detector.model, gpu.detector.check.model, gpu.joint, gpu.reviewer.net, gpu.reviewer.specialist.net
+        ):
+            model.get_providers.return_value = [coreml.PROVIDER]
+        gpu.detector.boxes.return_value = []
+        cpu = Mock(detector=Detector())
+        cpu.joint.get_providers.return_value = ["CPUExecutionProvider"]
+        self.load = self.enterContext(patch("asoul_vision.live.Pipeline"))
+        self.load.side_effect = lambda: cpu if os.environ.get("ZV_CPU") == "1" else gpu
+        self.pool = self.enterContext(patch("asoul_vision.adaptive.ThreadPoolExecutor"))
+
+    def replies(self, mode, frames=1):
+        out = StringIO()
+        with (
+            patch.dict(os.environ, ZV_DESKTOP="1", ZV_DEVICE=mode, ZV_CPU="0", ZV_WORKER_CUDA_PROBE="0"),
+            patch.object(coreml, "mode", return_value=mode),
+            patch("asoul_vision.live.ctypes"),
+            patch("asoul_vision.live.sys.stdin", StringIO("overlay\n" * frames)),
+            patch("asoul_vision.live.sys.stderr", StringIO()),
+            patch("asoul_vision.live.MonitorCapture") as monitor,
+            patch("asoul_vision.live.inference_device_name", return_value=None),
+            patch("asoul_vision.live.rgb") as rgb,
+        ):
+            monitor.return_value.grab.return_value = np.zeros((10, 20, 3), np.uint8)
+            worker(out)
+        rgb.assert_called_once()
+        self.assertEqual(rgb.call_args.args[0].name, "probe.webp")
+        self.gpu.predict.assert_called_once_with(rgb.return_value)
+        replies = list(map(json.loads, out.getvalue().splitlines()))
+        self.assertEqual(replies[:2], [{"status": "models"}, {"status": "coreml"}])
+        return replies[2:]
+
+    def test_auto_reports_current_model_devices_and_closes_probe_pool(self):
+        self.gpu.detector.check.model.get_providers.side_effect = [[coreml.PROVIDER], ["CPUExecutionProvider"]]
+        capture, first, second = self.replies("auto", frames=2)
+        self.assertEqual(capture, {"status": "capture"})
+        self.assertIsInstance(self.gpu.joint, AdaptiveSession)
+        self.assertEqual(first["device"], "检测模型(GPU) · 分类模型(GPU)")
+        self.assertEqual(second["device"], "检测模型(部分CPU/部分GPU) · 分类模型(GPU)")
+        self.pool.return_value.shutdown.assert_called_once_with(wait=True, cancel_futures=True)
+
+    def test_forced_gpu_stays_on_coreml(self):
+        capture, frame = self.replies("gpu")
+        self.assertEqual(capture, {"status": "capture"})
+        self.assertEqual(frame["device"], "GPU")
+        self.pool.assert_not_called()
+
+    def test_auto_retries_failed_probe_on_cpu_before_capture(self):
+        self.gpu.predict.side_effect = coreml.CoreMLError("Core ML failed")
+        fallback, capture, frame = self.replies("auto")
+        self.assertEqual([fallback, capture], [{"status": "cpu_fallback"}, {"status": "capture"}])
+        self.assertEqual(frame["device"], "CPU")
+        self.assertEqual(self.load.call_count, 2)
+        self.pool.assert_not_called()
+
+    def test_forced_gpu_reports_failed_probe_without_retry(self):
+        self.gpu.predict.side_effect = coreml.CoreMLError("Core ML failed")
+        (reply,) = self.replies("gpu")
+        self.assertIn("Core ML", reply["error"])
+        self.load.assert_called_once_with()
+        self.pool.assert_not_called()
 
 
 class OutfitFusion(unittest.TestCase):

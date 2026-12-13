@@ -9,6 +9,8 @@ dependencies = [
     "opencv-python-headless>=4.10,<5",
     "pillow>=11,<13",
     "dxcam==0.3.0; sys_platform == 'win32'",
+    "pyobjc-framework-Quartz>=10,<14; sys_platform == 'darwin'",
+    "pyobjc-framework-ScreenCaptureKit>=10,<14; sys_platform == 'darwin'",
 ]
 
 [dependency-groups]

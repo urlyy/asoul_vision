@@ -38,8 +38,15 @@ async function setCaptureExcluded(enabled) {
   }
 }
 
-captureToggle.addEventListener('change', () => void setCaptureExcluded(captureToggle.checked));
-void setCaptureExcluded(localStorage.getItem(capturePreference) !== 'false');
+const { macos, autoStart } = await core.invoke('desktop_options');
+if (macos) {
+  device.querySelector('option[value="gpu"]').textContent = 'GPU（Core ML）';
+  document.querySelector('#nvidia-drivers').hidden = true;
+  captureToggle.closest('label').remove();
+} else {
+  captureToggle.addEventListener('change', () => void setCaptureExcluded(captureToggle.checked));
+  void setCaptureExcluded(localStorage.getItem(capturePreference) !== 'false');
+}
 const updateButton = document.querySelector('#update');
 const updateStatus = document.querySelector('#update-status');
 const updateProgress = document.querySelector('#update-progress');
@@ -56,9 +63,10 @@ const recognitionStages = {
   resolving: ['正在检查运行所需依赖…', 10],
   download: ['正在下载运行所需依赖', 10],
   installing: ['正在安装运行所需依赖…', 10],
-  cpu_fallback: ['正在切换到 CPU 模式…', 10],
+  cpu_fallback: macos ? ['Core ML 不可用，正在切换到 CPU…', 75] : ['正在切换到 CPU 模式…', 10],
   engine: ['正在启动识别…', 35],
   models: ['正在加载识别模型…', 60],
+  coreml: ['正在准备 Core ML，首次启动可能需要较长时间…', 70],
   capture: ['正在读取屏幕画面…', 85],
 };
 
@@ -128,8 +136,14 @@ function setStarting(value, completed = false) {
 async function showError(error) {
   setRecognizing(false);
   setStarting(false);
+  cudaNotice.hidden = true;
   status.textContent = '识别未启动';
-  if (String(error).includes('模型文件缺失或校验失败')) {
+  if (macos && device.value === 'gpu' && /Core ?ML/i.test(String(error))) {
+    cudaMessage.textContent = String(error);
+    cudaHelp.hidden = false;
+    return;
+  }
+  if (!macos && String(error).includes('模型文件缺失或校验失败')) {
     const request = recognitionRequest;
     const info = await core.invoke('lite_model_info').catch(() => null);
     if (request !== recognitionRequest) return;
@@ -179,9 +193,14 @@ await event.listen('recognition-status', ({ payload }) => {
   if (payload.stage === 'ready') {
     setStarting(false, true);
     status.textContent = recognitionStatus(payload.device);
-    if (driverCudaVersion) {
+    if (macos && device.value === 'auto' && payload.device === 'CPU') {
+      cudaNotice.textContent = 'Core ML 未能启动，已自动切换到 CPU。可在日志中查看原因。';
+      cudaNotice.hidden = false;
+    } else if (driverCudaVersion) {
       cudaNotice.textContent = `GPU识别需要CUDA 12。当前电脑的显卡驱动最高支持CUDA ${driverCudaVersion}，已切换到CPU识别。`;
       cudaNotice.hidden = false;
+    } else {
+      cudaNotice.hidden = true;
     }
   } else if (payload.stage === 'cuda_driver_incompatible') {
     cudaMessage.textContent = payload.message;
@@ -238,9 +257,11 @@ modelsFolder.addEventListener('click', async () => {
   }
 });
 
-void core.invoke('check_update').then(version => {
-  if (version) showAvailableUpdate(version);
-}).catch(error => console.warn('检查更新失败', error));
+if (!macos) {
+  void core.invoke('check_update').then(version => {
+    if (version) showAvailableUpdate(version);
+  }).catch(error => console.warn('检查更新失败', error));
+}
 
 toggle.addEventListener('click', () => {
   setRecognizing(!recognizing);
@@ -274,8 +295,12 @@ try {
   if (!monitors.length) throw new Error('未找到显示器');
   display.disabled = false;
   toggle.disabled = false;
-  setRecognizing(true);
-  await setRecognition();
+  if (autoStart) {
+    setRecognizing(true);
+    await setRecognition();
+  } else {
+    status.textContent = '首次使用请点击「开启识别」，按系统提示允许录制屏幕。画面只在本机处理。';
+  }
 } catch (error) {
   showError(error);
 }

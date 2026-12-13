@@ -11,7 +11,8 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
-from .assets import DETECTORS, MODEL_DIR
+from . import coreml
+from .assets import CLASSIFIERS, DETECTORS, MODEL_DIR
 
 Box = tuple[int, int, int, int]
 
@@ -50,6 +51,11 @@ def session(name, *, use_gpu=True):
     path = MODEL_DIR / name
     if not path.is_file():
         raise FileNotFoundError(f"缺少模型文件：{path}")
+    if use_gpu and coreml.mode() in ("auto", "gpu"):
+        if name in DETECTORS:
+            return coreml.DetectorSession(path)
+        if name in CLASSIFIERS:
+            return coreml.ClassifierSession(path)
     options = ort.SessionOptions()
     options.log_severity_level = 3
     options.intra_op_num_threads = 4

@@ -185,7 +185,7 @@ class WorkflowTests(TestCase):
         replace = Path.replace
 
         def interrupted(source, target):
-            if target == current / CLASSIFIERS[0]:
+            if target == current.resolve() / CLASSIFIERS[0]:
                 raise PermissionError("locked")
             return replace(source, target)
 

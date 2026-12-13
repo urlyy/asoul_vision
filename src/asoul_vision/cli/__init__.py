@@ -28,8 +28,8 @@ def parser():
     video.add_argument("--start", type=float, default=0, help="开始秒数")
     video.add_argument("--seconds", type=float, help="处理秒数")
     video.add_argument("--frame-only", action="store_true")
-    screen = commands.add_parser("screen", help="实时识别 Windows 屏幕")
-    screen.add_argument("--frames", type=int, default=0)
+    screen = commands.add_parser("screen", help="实时识别主显示器画面（Windows、macOS）")
+    screen.add_argument("--frames", type=int, default=0, help="识别指定帧数，默认持续运行")
     commands.add_parser("worker", help="桌面应用的 JSON 行协议")
     if (Path(__file__).parent / "developer.py").exists():
         from .developer import configure
@@ -40,17 +40,21 @@ def parser():
 
 
 def _screen(count):
-    from ..live import Live, grab
+    from ..live import Live
     from ..pipeline import Pipeline
+    from ..screen_capture import MonitorCapture
 
-    live = Live(Pipeline())
+    # A finite run must return classifications even if there is no next frame.
+    live = Live(Pipeline(), asynchronous=not count)
+    monitor = MonitorCapture()
     try:
         i = 0
         while not count or i < count:
-            image = grab()
+            image = monitor.grab()
             yield dict(width=image.shape[1], height=image.shape[0], people=live.update(image))
             i += 1
     finally:
+        monitor.close()
         live.close()
 
 

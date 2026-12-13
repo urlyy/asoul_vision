@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from . import coreml
 from .adaptive import AdaptiveSession, device_summary, enable_adaptive
 from .assets import ROOT
 from .data import rgb
@@ -142,14 +143,6 @@ class Live:
             self.pool.shutdown(wait=True)
 
 
-_primary = MonitorCapture()
-
-
-def grab():
-    """Read the primary monitor for the screen command."""
-    return _primary.grab()
-
-
 def _worker_reply(output, payload, desktop):
     """A desktop window can close while the worker is finishing the current frame."""
     try:
@@ -176,6 +169,7 @@ def worker(output):
     if os.name == "nt":
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     live = None
+    mac = coreml.mode()
     last = None
     phase = "采集屏幕"
     desktop = os.environ.get("ZV_DESKTOP") == "1"
@@ -185,6 +179,7 @@ def worker(output):
             try:
                 action, _, target = command.strip().partition(" ")
                 if action == "pause":
+                    monitor.close()
                     if live:
                         live.reset()
                     result = {"paused": True}
@@ -201,6 +196,8 @@ def worker(output):
                         phase = "加载识别模型"
                         if not _worker_reply(output, {"status": "models"}, desktop):
                             return
+                        if mac in ("auto", "gpu") and not _worker_reply(output, {"status": "coreml"}, desktop):
+                            return
                         live = Live(load_worker_pipeline())
                         device = (
                             "CPU"
@@ -208,6 +205,9 @@ def worker(output):
                             else "GPU"
                         )
                         device_name = inference_device_name(device)
+                        if mac == "auto" and device == "CPU":
+                            if not _worker_reply(output, {"status": "cpu_fallback"}, desktop):
+                                return
                     phase = "采集屏幕"
                     if desktop and last is None:
                         if not _worker_reply(output, {"status": "capture"}, desktop):
@@ -234,7 +234,12 @@ def worker(output):
                         result["image"] = _preview(last)
             except Exception as exc:
                 traceback.print_exc(file=sys.stderr)
-                if not desktop or action in ("pause", "screenshot"):
+                if (
+                    not desktop
+                    or action in ("pause", "screenshot")
+                    or isinstance(exc, coreml.CoreMLError)
+                    or (phase == "采集屏幕" and isinstance(exc, PermissionError))
+                ):
                     result = {"error": str(exc)}
                 else:
                     hint = {
@@ -258,11 +263,15 @@ def worker(output):
 
 
 def load_worker_pipeline():
-    if os.environ.get("ZV_WORKER_CUDA_PROBE") != "1":
+    mac = coreml.mode() in ("auto", "gpu")
+    if not mac and os.environ.get("ZV_WORKER_CUDA_PROBE") != "1":
         return Pipeline()
     try:
         pipeline = Pipeline()
-        pipeline.predict(rgb(ROOT / "probe.webp"))
+        probe = ROOT / "probe.webp"
+        if mac and not probe.is_file():
+            probe = ROOT / "desktop/probe.webp"
+        pipeline.predict(rgb(probe))
         if os.environ.get("ZV_DEVICE", "auto") == "auto":
             enable_adaptive(pipeline)
         return pipeline
@@ -270,7 +279,9 @@ def load_worker_pipeline():
         if os.environ.get("ZV_DEVICE") == "gpu":
             raise
         traceback.print_exc(file=sys.stderr)
-        print("CUDA 模型试跑失败，改用 CPU。", file=sys.stderr)
+        backend = "Core ML" if mac else "CUDA"
+        print(f"{backend} 模型试跑失败，改用 CPU。", file=sys.stderr)
+        pipeline = None
         os.environ.update(ZV_CPU="1", ZV_REQUIRE_CUDA="0")
     return Pipeline()
 

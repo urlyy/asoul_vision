@@ -38,9 +38,27 @@ App 启动后自动识别主显示器上的画面。你可以在设置窗口切�
 
 1,251 张完整测试截图共标注了 1,744 人。本地模型认对了其中 1,719 人，要求位置、成员和衣款都正确。另有 22 次错报。[评测口径](docs/evaluation.md)与[运行开销](docs/inference.md)分开记录。
 
+## macOS App
+
+Apple Silicon Mac（macOS 14 及以上）可[从源码构建本地应用](docs/release.md#macos-本地构建)。双击 `asoul_vision.app` 即可运行。应用内置 Python、推理依赖和模型，首次启动也可离线使用。
+
+第一次点「开启识别」时，按系统提示允许录制屏幕，选择「退出并重新打开」。授权后默认识别主显示器，可在窗口中切换显示器或停止识别。
+
+如果重新构建后「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」里的开关已打开，应用仍提示未授权，可能是系统保留了旧版的签名。请退出应用，[清除旧版录屏授权](docs/release.md#macos-录屏授权)后再打开新版。
+
+| 推理设备 | 工作方式 |
+| --- | --- |
+| 自动(速度优先)（默认） | 逐个模型比较 CPU 和 Apple GPU 的实测耗时，持续更快时切换。Core ML 启动失败时使用 CPU。 |
+| GPU（Core ML） | 检测和分类都交给 Core ML，部分算子仍由 CPU 执行。首次加载和编译需要一些时间。若失败，可点「用CPU继续」。 |
+| CPU | 全部模型都使用 CPU。 |
+
+状态栏分别显示检测和分类所用的设备。同一阶段有模型在 CPU 上运行、也有模型在 GPU 上运行时，会显示「部分CPU/部分GPU」。
+
+程序使用 ScreenCaptureKit 采集画面，识别时排除自身窗口。其他录屏工具仍可能录到识别框。可在「高级」里打开日志目录。
+
 ## 从源码运行
 
-在仓库根目录用 Python 3.12 和 [uv](https://docs.astral.sh/uv/) 运行。命令行、标注和静态站点使用跨平台入口。Windows 桌面叠加层需要 Tauri。Linux 和 macOS 的推理可用性取决于 ONNX Runtime 对系统、架构和 Python 版本的支持。
+在仓库根目录用 Python 3.12 和 [uv](https://docs.astral.sh/uv/) 运行。命令行、标注和静态站点使用跨平台入口。Windows 和 macOS 的桌面应用使用 Tauri。
 
 ```sh
 uv run asoul --help
@@ -51,7 +69,11 @@ uv run asoul predict desktop/probe.webp
 uv run asoul video sample.mp4 --start 120 --seconds 5
 ```
 
-下载命令会先检查本地权重。新环境可从魔搭下载已发布的对应版本，也可以从本地同版本 Full 的 `runtime/models/` 复制六个文件。屏幕识别可在 Windows 运行 `uv run asoul screen --frames 10`。默认 CPU。使用 CUDA 可另设 `UV_PROJECT_ENVIRONMENT=.venv-gpu` 并执行 `uv run --no-default-groups --group gpu asoul predict desktop/probe.webp`。
+下载命令会先检查本地权重。新环境可从魔搭下载已发布的对应版本，也可以从本地同版本 Full 的 `runtime/models/` 复制六个文件。Windows 和 macOS 可运行 `uv run asoul screen --frames 10` 识别主显示器。macOS 需单独授予终端录屏权限。
+
+命令行默认使用 CPU。在 Mac 上，`ZV_DEVICE=gpu uv run asoul predict desktop/probe.webp` 使用 Core ML 检测和分类。自动测速仅用于桌面应用。`ZV_CPU=1` 会强制使用 CPU。
+
+有 NVIDIA 显卡的 Windows 或 Linux 用户可另设 `UV_PROJECT_ENVIRONMENT=.venv-gpu` 并执行 `uv run --no-default-groups --group gpu asoul predict desktop/probe.webp`。
 
 ## 标注、训练和图鉴
 

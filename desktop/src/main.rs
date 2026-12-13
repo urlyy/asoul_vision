@@ -1,11 +1,11 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use serde_json::{json, Value};
+#[cfg(windows)]
+use std::{ffi::c_void, os::windows::process::CommandExt, time::Instant};
 use std::{
-    ffi::c_void,
     fs::{self, File, OpenOptions},
     io::{self, BufRead, BufReader, Write},
-    os::windows::process::CommandExt,
     path::PathBuf,
     process::{Child, ChildStdout, Command, Stdio},
     sync::{
@@ -13,26 +13,51 @@ use std::{
         mpsc::{self, Receiver, Sender},
         Arc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, Monitor, State, WebviewWindow, WindowEvent};
+#[cfg(windows)]
 use tauri_plugin_updater::UpdaterExt;
 
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+#[tauri::command]
+fn desktop_options() -> Value {
+    #[cfg(target_os = "macos")]
+    return json!({"macos": true, "autoStart": unsafe { CGPreflightScreenCaptureAccess() }});
+    #[cfg(not(target_os = "macos"))]
+    json!({"macos": false, "autoStart": true})
+}
+
+#[cfg(windows)]
 #[link(name = "user32")]
 unsafe extern "system" {
     fn SetPropW(window: *mut c_void, name: *const u16, value: *mut c_void) -> i32;
     fn SetWindowDisplayAffinity(window: *mut c_void, affinity: u32) -> i32;
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn set_overlay_capture_excluded(app: AppHandle, enabled: bool) -> Result<(), String> {
     const WDA_EXCLUDEFROMCAPTURE: u32 = 0x11;
     const WDA_NONE: u32 = 0;
     let overlay = app.get_webview_window("overlay").ok_or("识别层不可用")?;
     let hwnd = overlay.hwnd().map_err(|error| error.to_string())?;
-    let affinity = if enabled { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+    let affinity = if enabled {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
+    };
     if unsafe { SetWindowDisplayAffinity(hwnd.0, affinity) } == 0 {
-        return Err(format!("无法更改截图隐藏设置：{}", io::Error::last_os_error()));
+        return Err(format!(
+            "无法更改截图隐藏设置：{}",
+            io::Error::last_os_error()
+        ));
     }
     Ok(())
 }
@@ -50,6 +75,13 @@ fn open_log(name: &str) -> io::Result<File> {
         .open(dir.join(name))
 }
 
+#[cfg(target_os = "macos")]
+fn log_dir() -> io::Result<PathBuf> {
+    let home = std::env::home_dir().ok_or_else(|| io::Error::other("找不到用户主目录"))?;
+    Ok(home.join("Library/Logs/io.github.urlyy.asoul-vision"))
+}
+
+#[cfg(windows)]
 fn log_dir() -> io::Result<PathBuf> {
     let root = std::env::var_os("LOCALAPPDATA")
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA 不可用"))?;
@@ -70,13 +102,18 @@ fn write_log(name: &str, message: &str) {
 fn open_logs() -> Result<(), String> {
     let dir = log_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Command::new("explorer.exe")
+    #[cfg(windows)]
+    let opener = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    Command::new(opener)
         .arg(dir)
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn open_nvidia_drivers() -> Result<(), String> {
     Command::new("explorer.exe")
@@ -86,6 +123,7 @@ fn open_nvidia_drivers() -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(any(windows, test))]
 fn valid_model_repo(repo: &str) -> bool {
     let Some((owner, name)) = repo.split_once('/') else {
         return false;
@@ -102,6 +140,7 @@ fn valid_model_repo(repo: &str) -> bool {
 
 // Only use the edition installed alongside this executable. The webview never
 // supplies a repository, target URL or local path to the shell.
+#[cfg(windows)]
 fn lite_edition(app: &AppHandle) -> Option<(String, String)> {
     let path = app.path().resource_dir().ok()?.join("runtime/edition.json");
     let info: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
@@ -116,12 +155,14 @@ fn lite_edition(app: &AppHandle) -> Option<(String, String)> {
     Some((repo.to_owned(), version))
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn lite_model_info(app: AppHandle) -> Option<Value> {
     let (repo, version) = lite_edition(&app)?;
     Some(json!({"version": version, "configured": !repo.is_empty()}))
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn open_modelscope(app: AppHandle) -> Result<(), String> {
     let (repo, version) = lite_edition(&app).ok_or("未找到与此版本匹配的 Lite 配置")?;
@@ -154,6 +195,7 @@ fn model_repo_is_two_safe_path_components() {
     }
 }
 
+#[cfg(windows)]
 #[tauri::command]
 fn open_models_folder(app: AppHandle) -> Result<(), String> {
     lite_edition(&app).ok_or("未找到与此版本匹配的 Lite 配置")?;
@@ -192,19 +234,38 @@ impl Worker {
             ),
         );
         let stderr = open_log("recognition.log").map_err(|e| format!("无法创建识别日志 · {e}"))?;
-        let mut child = Command::new(root.join("python.exe"))
-            .arg(root.join("desktop_bootstrap.py"))
+        #[cfg(windows)]
+        let mut command = {
+            let mut cmd = Command::new(root.join("python.exe"));
+            cmd.arg(root.join("desktop_bootstrap.py"))
+                .creation_flags(0x08000000)
+                .env_remove("ZV_CPU");
+            cmd
+        };
+        #[cfg(target_os = "macos")]
+        let mut command = {
+            let mut cmd = Command::new(root.join("bin/python3.12"));
+            cmd.args(["-I", "-B", "-u", "-X", "faulthandler", "-m", "asoul_vision"])
+                .env("ZV_DESKTOP", "1")
+                .env_remove("ZV_REQUIRE_CUDA")
+                .env_remove("ZV_WORKER_CUDA_PROBE");
+            if device == "cpu" {
+                cmd.env("ZV_CPU", "1");
+            } else {
+                cmd.env_remove("ZV_CPU");
+            }
+            cmd
+        };
+        let mut child = command
             .arg("worker")
             .current_dir(&root)
             .env("ZV_HOME", &root)
-            .env_remove("ZV_CPU")
             .env("ZV_DEVICE", device)
             .env("PYTHONFAULTHANDLER", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .env_remove("PYTHONHOME")
             .env_remove("PYTHONPATH")
             .env("PYTHONNOUSERSITE", "1")
-            .creation_flags(0x08000000)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr)
@@ -252,6 +313,8 @@ impl Worker {
                 self.phase = match stage {
                     "engine" => "加载识别组件",
                     "models" => "加载识别模型",
+                    "coreml" => "初始化 Core ML",
+                    "cpu_fallback" => "切换到 CPU",
                     "capture" => "采集显示器画面",
                     _ => "准备推理环境",
                 };
@@ -289,6 +352,7 @@ struct Recognition {
 type MonitorBounds = [i64; 4];
 type RecognitionRequest = (u64, Option<MonitorBounds>, String, Option<Sender<()>>);
 
+#[cfg(windows)]
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
@@ -301,6 +365,7 @@ async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
     Ok(update.map(|update| update.version))
 }
 
+#[cfg(windows)]
 #[tauri::command]
 async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
@@ -361,13 +426,21 @@ async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
 }
 
 fn bounds(monitor: &Monitor) -> MonitorBounds {
-    let left = i64::from(monitor.position().x);
-    let top = i64::from(monitor.position().y);
+    // CoreGraphics and ScreenCaptureKit use points, even for mixed-scale displays.
+    #[cfg(target_os = "macos")]
+    let (position, size) = (
+        monitor.position().to_logical::<i32>(monitor.scale_factor()),
+        monitor.size().to_logical::<u32>(monitor.scale_factor()),
+    );
+    #[cfg(windows)]
+    let (position, size) = (*monitor.position(), *monitor.size());
+    let left = i64::from(position.x);
+    let top = i64::from(position.y);
     [
         left,
         top,
-        left + i64::from(monitor.size().width),
-        top + i64::from(monitor.size().height),
+        left + i64::from(size.width),
+        top + i64::from(size.height),
     ]
 }
 
@@ -394,17 +467,36 @@ fn list_displays(window: WebviewWindow) -> Result<Value, String> {
 }
 
 fn place_overlay(window: &WebviewWindow, monitor: &Monitor) -> Result<(), String> {
-    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
-    let non_fullscreen: Vec<u16> = "NonRudeHWND\0".encode_utf16().collect();
-    if unsafe { SetPropW(hwnd.0, non_fullscreen.as_ptr(), std::ptr::dangling_mut()) } == 0 {
-        return Err("无法设置识别层的窗口模式".into());
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        let non_fullscreen: Vec<u16> = "NonRudeHWND\0".encode_utf16().collect();
+        if unsafe { SetPropW(hwnd.0, non_fullscreen.as_ptr(), std::ptr::dangling_mut()) } == 0 {
+            return Err("无法设置识别层的窗口模式".into());
+        }
+        window
+            .set_position(*monitor.position())
+            .map_err(|e| e.to_string())?;
+        window
+            .set_size(*monitor.size())
+            .map_err(|e| e.to_string())?;
     }
-    window
-        .set_position(*monitor.position())
-        .map_err(|e| e.to_string())?;
-    window
-        .set_size(*monitor.size())
-        .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    {
+        let [left, top, right, bottom] = bounds(monitor);
+        window
+            .set_size(tauri::LogicalSize::new(
+                (right - left) as f64,
+                (bottom - top) as f64,
+            ))
+            .map_err(|e| e.to_string())?;
+        window
+            .set_position(tauri::LogicalPosition::new(left as f64, top as f64))
+            .map_err(|e| e.to_string())?;
+        window
+            .set_visible_on_all_workspaces(true)
+            .map_err(|e| e.to_string())?;
+    }
     window
         .set_ignore_cursor_events(true)
         .map_err(|e| e.to_string())?;
@@ -428,6 +520,10 @@ fn set_recognition(
     let selected: Result<Option<MonitorBounds>, String> = (|| {
         if !enabled {
             return Ok(None);
+        }
+        #[cfg(target_os = "macos")]
+        if !unsafe { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() } {
+            return Err("请在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」允许 asoul_vision 录制屏幕，然后退出并重新打开应用。".into());
         }
         let area = display.ok_or("请选择显示器")?;
         let monitors = overlay.available_monitors().map_err(|e| e.to_string())?;
@@ -466,6 +562,10 @@ fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Ar
             }
         };
         if let Some((next, display, next_device, stopped)) = command {
+            // Several switches can queue up during the first Core ML compilation.
+            if stopped.is_none() && next != requested.load(Ordering::SeqCst) {
+                continue;
+            }
             if stopped.is_some() || device != next_device {
                 worker = None;
             } else if let Some(sidecar) = &mut worker {
@@ -507,7 +607,11 @@ fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Ar
             Ok(frame) => {
                 let active = frame["device"].as_str().unwrap_or_default();
                 if showing && active != last_device {
-                    let _ = app.emit_to("main", "recognition-status", json!({"stage": "device", "device": active}));
+                    let _ = app.emit_to(
+                        "main",
+                        "recognition-status",
+                        json!({"stage": "device", "device": active}),
+                    );
                 }
                 if active != last_device {
                     last_device = active.to_owned();
@@ -556,8 +660,10 @@ fn main() {
         "app.log",
         &format!("App {} 正在启动", env!("CARGO_PKG_VERSION")),
     );
-    let result = tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    let result = builder
         .manage(Recognition {
             requested: requested.clone(),
             controls,
@@ -574,16 +680,24 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_options,
             list_displays,
             set_recognition,
+            #[cfg(windows)]
             set_overlay_capture_excluded,
+            #[cfg(windows)]
             check_update,
+            #[cfg(windows)]
             install_update,
             open_logs,
+            #[cfg(windows)]
             open_nvidia_drivers,
+            #[cfg(windows)]
             lite_model_info,
+            #[cfg(windows)]
             open_modelscope,
-            open_models_folder
+            #[cfg(windows)]
+            open_models_folder,
         ])
         .run(tauri::generate_context!());
     if let Err(error) = result {
