@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from asoul_vision.assets import (
@@ -77,9 +78,15 @@ class ReleaseInputTests(unittest.TestCase):
             url = config["plugins"]["updater"]["endpoints"][0]
             self.assertTrue(url.endswith("/" + release.updater(edition)))
             self.assertTrue(config["bundle"]["createUpdaterArtifacts"])
+        archive = folder / release.mac_archive(self.tag)
+        with self.assertRaises(FileNotFoundError):
+            release.package(self.tag, folder, "owner/project")
+        with zipfile.ZipFile(archive, "w") as app:
+            app.writestr("asoul_vision.app/Contents/MacOS/asoul_vision", b"arm64")
         files = release.package(self.tag, folder, "owner/project")
         names = {p.name for p in files}
-        self.assertEqual(len(names), 7)
+        self.assertEqual(len(names), 8)
+        self.assertIn(archive.name, names)
         self.assertNotIn("dataset.zip", names)
         self.assertFalse(names.intersection(RESOURCES))
         release.validate_assets(names, self.tag, complete=True)

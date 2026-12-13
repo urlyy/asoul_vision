@@ -1,46 +1,115 @@
-name: Windows release
+name: Desktop release
 on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag with verified ModelScope files for this version
+        description: Existing version tag with verified ModelScope files
         required: true
+        type: string
+      publish:
+        description: Publish both platforms to GitHub Releases after verification
+        type: boolean
+        default: false
+
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: release-${{ inputs.tag }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  PYTHONUTF8: '1'
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    env:
-      RELEASE_TAG: ${{ inputs.tag }}
-      PYTHONUTF8: '1'
-      ZV_CPU: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', inputs.tag) }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: uv sync --locked
+      - name: Check version and run tests without training data
+        shell: bash
+        env:
+          ZV_CPU: '1'
+        run: |
+          uv run --no-sync python -c "import os; from tools.release_inputs import version_tag; assert version_tag() == os.environ['RELEASE_TAG']"
+          uv run --no-sync python -m unittest discover -s tests -v
+      - name: Fetch verified ModelScope files
+        run: uv run --no-sync python tools/modelscope_models.py --download
+      - name: Install Rust
+        run: rustup toolchain install 1.92.0 --profile minimal
+      - name: Build Windows Full and Lite
+        if: runner.os == 'Windows'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PUBLISH: ${{ inputs.publish }}
+          ZV_CPU: '1'
+        run: |
+          $options = @()
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) { $options += '--signed' }
+          elseif ($env:PUBLISH -eq 'true') { throw 'Publishing requires the updater signing key' }
+          else { Write-Warning 'No signing key. Building unsigned test installers only.' }
+          uv run --no-sync python tools/release_inputs.py $env:RELEASE_TAG --build both @options
+      - name: Build and verify Apple Silicon Full
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: |
+          test "$(uname -m)" = arm64
+          uv run --no-sync python tools/bundle.py
+          (cd desktop && npx --yes --package=@tauri-apps/cli@2.13.0 -- tauri build --bundles app)
+          app=desktop/target/release/bundle/macos/asoul_vision.app
+          codesign --verify --deep --strict "$app"
+          runtime="$PWD/$app/Contents/Resources/runtime"
+          ZV_HOME="$runtime" ZV_DEVICE=cpu ZV_CPU=1 "$runtime/bin/python3.12" -I -B -m asoul_vision predict "$runtime/probe.webp"
+          mkdir -p "dist/release/$RELEASE_TAG"
+          archive="dist/release/$RELEASE_TAG/asoul_vision_${RELEASE_TAG#v}_full_macos_arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+          unzip -tq "$archive"
+          test "$(stat -f%z "$archive")" -lt 2147483648
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.RELEASE_TAG }}-${{ runner.os }}
+          path: dist/release/${{ env.RELEASE_TAG }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync --locked
-      - name: Verify version and run tests without training data
-        run: |
-          uv run --no-sync python -c "import os; from tools.release_inputs import version_tag; assert version_tag() == os.environ['RELEASE_TAG']"
-          if ($LASTEXITCODE -ne 0) { throw "Version check failed" }
-          uv run --no-sync python -m unittest discover -s tests -v
-      - name: Fetch only pinned public model files from ModelScope
-        run: uv run --no-sync python tools/modelscope_models.py --download
-      - name: Install Rust
-        run: rustup toolchain install 1.92.0 --profile minimal
-      - name: Build and sign Lite and Full
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: uv run --no-sync python tools/release_inputs.py $env:RELEASE_TAG --build both --signed
-      - name: Verify both channels and publish seven files
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ env.RELEASE_TAG }}-*
+          merge-multiple: true
+          path: dist/release/${{ env.RELEASE_TAG }}
+      - name: Verify both platforms and publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: uv run --no-sync python tools/release_inputs.py $env:RELEASE_TAG --publish
+        run: python tools/release_inputs.py "$RELEASE_TAG" --publish

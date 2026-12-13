@@ -75,10 +75,11 @@ uv run python tools/release_inputs.py --build both
 
 NSIS 固实压缩先收集输入，程序与运行文件的大小会在打包前后输出。日志中的剩余空间还要容纳安装器、卸载器和其他开销。当前构建在不足 32 MiB 时预警，达到 2 GiB 时停止。细节见 [NSIS 数据块实现](https://github.com/kichik/nsis/blob/master/Source/mmap.cpp#L494-L502) 和 [GitHub 单附件限制](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)。训练依赖、标注组件、SAM、素材和已安装的推理环境不应进入任一安装包。
 
-## 经授权正式发布 Windows 版
+## 标签构建与正式发布
 
 1. 确认本地应用、两种安装包和模型回归结果。同步 `pyproject.toml`、`uv.lock`、`desktop/Cargo.toml`、`desktop/Cargo.lock`、`desktop/tauri.conf.json` 中的版本。检查 `models/manifest.json` 和共享服装目录。
 2. 按[魔搭分发流程](modelscope.md)预览、核对分发授权，再上传当前版本的六份模型文件和清单。用干净目录从公开版本下载并校验。不能覆盖已发布版本的内容。
 3. 依照 [协作说明](../AGENTS.md)核对远端差异、待发布源码和标签。仅在用户明确授权后提交、推送和建立同名版本标签。
-4. 在 GitHub Actions 手动运行 [Windows release](../.github/workflows/release.yml)，输入已有标签，例如 `v0.0.1`。工作流从标签构建，从魔搭读取匹配权重，使用仓库密钥 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 生成两个签名。自动更新使用 `tauri.conf.json` 中对应的公钥。
-5. GitHub 草稿只允许两个安装包、两个 `.sig`、两份更新 JSON 和 `SHA256SUMS.txt`。脚本核对上传结果后才发布。多余资产、缺失签名、模型不匹配或已公开的同名版本会中止流程。推送分支或标签本身不会对外发布。
+4. 推送形如 `v0.0.1` 的标签会触发 [Desktop release](../.github/workflows/release.yml)。工作流核对标签和项目版本，从魔搭下载并校验匹配的模型，并行构建 Windows x64 Full、Lite 和 macOS Apple Silicon Full。在本次运行的 Artifacts 中下载测试包，保留 7 天。推送标签不会自动公开 Release。
+5. Windows 使用仓库密钥 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 生成更新签名。未配置私钥时仅构建未签名测试包。Mac 的 ZIP 包保留完整的 `.app`，使用临时签名，不含 Developer ID 签名或 Apple 公证。请在真实 Mac 上检查下载、首次启动和录屏授权。
+6. 正式发布需另行授权。在 Actions 手动运行 Desktop release，输入已有标签并勾选 `publish`。工作流会重新构建两端，使用 Windows 更新签名，核验草稿后公开发布。GitHub Release 仅包含两个 Windows 安装包、两个对应的 `.sig`、两份 Windows 更新 JSON、一个 Mac Full ZIP 和 `SHA256SUMS.txt`。缺少任一平台的构建结果或 Windows 更新签名、附件不符或版本已发布都会中止发布。

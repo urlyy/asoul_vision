@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import tomllib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -72,12 +73,16 @@ def updater(edition):
     return "latest-lite.json" if edition == "lite" else "latest.json"
 
 
+def mac_archive(tag):
+    return f"asoul_vision_{tag[1:]}_full_macos_arm64.zip"
+
+
 def outputs(tag):
     names = []
     for edition in EDITIONS:
         exe = installer_name(tag, edition)
         names.extend((exe, exe + ".sig", updater(edition)))
-    return (*names, "SHA256SUMS.txt")
+    return (*names, mac_archive(tag), "SHA256SUMS.txt")
 
 
 def validate_assets(names, tag, *, complete=False):
@@ -137,6 +142,13 @@ def build(tag, edition, signed, folder):
 
 def package(tag, folder, repo):
     """Require both signatures before writing either channel. Never glob release files."""
+    archive = folder / mac_archive(tag)
+    if not 0 < archive.stat().st_size < NSIS_LIMIT:
+        raise ValueError("Invalid macOS archive size")
+    with zipfile.ZipFile(archive) as app:
+        executable = app.getinfo("asoul_vision.app/Contents/MacOS/asoul_vision")
+        if not executable.file_size or app.testzip() is not None:
+            raise ValueError("Invalid macOS application archive")
     signatures = {}
     for edition in EDITIONS:
         name = installer_name(tag, edition)
@@ -172,7 +184,16 @@ def publish(tag, folder):
     files = package(tag, folder, os.environ["GITHUB_REPOSITORY"])
     releases = json.loads(gh("list", "--limit", "100", "--json", "tagName"))
     if tag not in {r["tagName"] for r in releases}:
-        gh("create", tag, "--verify-tag", "--draft", "--title", f"asoul_vision {tag}", "--generate-notes")
+        notes = (
+            f"### Mac 首次使用（Apple Silicon，macOS 14+）\n\n"
+            f"1. 下载 `{mac_archive(tag)}`，解压后将 `asoul_vision.app` 拖到「应用程序」，双击打开。\n"
+            "2. 当前版本使用临时签名，未经 Apple 公证。若提示无法验证开发者，确认来源可信且文件未被改动后，"
+            "在「系统设置 → 隐私与安全性」中向下滚动，点「仍要打开」，再点「打开」。"
+            "若提示文件已损坏或含恶意软件，请停止安装。\n"
+            "3. 点「开启识别」，按提示允许录制屏幕，选择「退出并重新打开」。\n"
+        )
+        gh("create", tag, "--verify-tag", "--draft", "--title", f"asoul_vision {tag}",
+           "--notes", notes, "--generate-notes")
     assets(tag)
     gh("upload", tag, *files, "--clobber")
     remote = assets(tag, complete=True)
@@ -190,7 +211,7 @@ def main():
     group = cli.add_mutually_exclusive_group(required=True)
     group.add_argument("--local", action="store_true", help="Offline preflight only")
     group.add_argument("--build", choices=(*EDITIONS, "both"), help="Build Windows NSIS packages")
-    group.add_argument("--publish", action="store_true", help="Publish both signed channels to a GitHub draft")
+    group.add_argument("--publish", action="store_true", help="Verify and publish Windows and macOS release files")
     cli.add_argument("--signed", action="store_true", help="Sign update installers with the configured key")
     args = cli.parse_args()
     if args.tag != version_tag():
