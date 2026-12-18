@@ -171,6 +171,15 @@ function chart(outfits) {
     buttons[next].tabIndex = 0;
     buttons[next].focus();
   });
+  viewport.addEventListener("wheel", event => {
+    // 保留触控板横滑、Shift 横滚和浏览器缩放。到达边缘后让页面继续滚动。
+    if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? viewport.clientWidth
+      : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+    const before = viewport.scrollLeft;
+    viewport.scrollLeft += event.deltaY * unit;
+    if (viewport.scrollLeft !== before) event.preventDefault();
+  }, { passive: false });
   viewport.addEventListener("scroll", () => {
     if (jumping) {
       jumping = false;
