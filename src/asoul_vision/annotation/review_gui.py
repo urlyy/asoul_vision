@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from functools import lru_cache
-import json
 from queue import SimpleQueue
 import re
 from sqlite3 import Error as DatabaseError
@@ -13,17 +12,16 @@ from threading import Event
 from PySide6.QtCore import Qt, QSignalBlocker, QSize, QTimer
 from PySide6.QtGui import QBrush, QColor, QIcon
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+    QApplication, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
     QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressDialog, QPushButton,
     QSizePolicy, QSpinBox, QSplitter, QVBoxLayout, QWidget,
 )
 
-from ..assets import write_json
 from ..catalog import MEMBERS
 from .approved_gui import ApprovedOutfitsDialog
 from .canvas import SheetCanvas
 from .catalog_gui import CatalogDialog, clothing_icon
-from .dataset import Store, View, default_roi, rebox, source_key
+from .dataset import Store, View, default_roi, source_key
 from .imports import image_paths, import_image
 from .prelabel import suggest_frame
 
@@ -119,15 +117,6 @@ class ReviewWindow(QMainWindow):
         sidebar.addWidget(self.bulk_button)
         self.approved_button = self.button("已通过画廊…", self.show_approved_outfits)
         sidebar.addWidget(self.approved_button)
-        self.pin_button = self.button("置顶", self.toggle_pin)
-        sidebar.addWidget(self.pin_button)
-        self.checkpoint_button = self.button("设为节点", self.set_checkpoint)
-        sidebar.addWidget(self.checkpoint_button)
-        self.jump_button = self.button("跳到节点", self.jump_checkpoint)
-        sidebar.addWidget(self.jump_button)
-        self.hide_below = self.button("隐藏节点以下", self.toggle_hide_below)
-        self.hide_below.setCheckable(True)
-        sidebar.addWidget(self.hide_below)
         split.addWidget(left)
 
         middle = QWidget()
@@ -135,7 +124,6 @@ class ReviewWindow(QMainWindow):
         self.title = QLabel()
         center.addWidget(self.title)
         self.canvas = SheetCanvas()
-        self.canvas.show_roi = False
         self.canvas.hide_solid_mask = True
         self.canvas.brush_size = 30
         self.canvas.hint.connect(lambda text: self.statusBar().showMessage(text, 6000))
@@ -189,10 +177,6 @@ class ReviewWindow(QMainWindow):
         form.addRow("服装", self.outfit)
         inspector.addLayout(form)
         inspector.addWidget(self.button("服装目录…", self.catalog))
-        self.rebox_button = self.button("重画当前人框", lambda: self.edit_box("rebox"))
-        self.roi_button = self.button("调整服装参考框", lambda: self.edit_box("roi"))
-        inspector.addWidget(self.rebox_button)
-        inspector.addWidget(self.roi_button)
         inspector.addStretch()
         self.approve = self.button("通过并下一张", self.accept_image)
         self.approve.setObjectName("primary")
@@ -215,8 +199,6 @@ class ReviewWindow(QMainWindow):
         self._outfit_icon_timer.setInterval(20)
         self._outfit_icon_timer.timeout.connect(self.load_outfit_icons)
         self._outfit_icon_pending = []
-        self.checkpoint = self.load_checkpoint()
-        self.pinned = self.load_pinned()
         self.refresh()
 
     def button(self, title, action):
@@ -243,28 +225,13 @@ class ReviewWindow(QMainWindow):
             selected = None
             def order(item):
                 key, rows = item
-                if key in self.pinned:
-                    return 0, -max(row["id"] for row in rows), key
                 if key.startswith("@frames/"):
                     return 1, -max(row["id"] for row in rows), key
                 return 2, 0, key
             base = sorted(self.groups.items(), key=order)
-            pinned_items = [item for item in base if item[0] in self.pinned]
-            rest = [item for item in base if item[0] not in self.pinned]
-            returned = [item for item in rest
-                        if any(row.get("returned_at") for row in item[1])]
-            normal = [item for item in rest
-                      if not any(row.get("returned_at") for row in item[1])]
-            returned.sort(key=lambda item: max(row.get("returned_at") or "" for row in item[1]),
-                          reverse=True)
-            ordered = pinned_items + returned + normal
-            node_key = self.checkpoint.get("key") if self.checkpoint else None
-            node_index = next((index for index, (key, _) in enumerate(ordered)
-                               if key == node_key), None)
-            for position, (key, rows) in enumerate(ordered):
-                if (self.hide_below.isChecked() and node_index is not None
-                        and position > node_index):
-                    continue
+            # Stable sorting keeps the normal order for images returned together.
+            base.sort(key=lambda item: max(row.get("returned_at") or "" for row in item[1]), reverse=True)
+            for key, rows in base:
                 approved = self.group_approved(rows)
                 if approved != bool(self.filter.currentIndex()):
                     continue
@@ -274,8 +241,6 @@ class ReviewWindow(QMainWindow):
                 if not approved:
                     _mark_for_review(item, rows)
                 item.setData(Qt.ItemDataRole.UserRole, key)
-                if self.checkpoint and key == self.checkpoint.get("key"):
-                    item.setBackground(QBrush(QColor("#fff1b8")))
                 self.images.addItem(item)
                 if key == prefer:
                     selected = item
@@ -375,8 +340,6 @@ class ReviewWindow(QMainWindow):
             if self.canvas.tool in ("brush", "erase"):
                 self.canvas.set_tool("select")
         self.delete.setEnabled(editable and sheet is not None)
-        self.rebox_button.setEnabled(editable and sheet is not None)
-        self.roi_button.setEnabled(editable and sheet is not None)
         self.member.setEnabled(editable and sheet is not None)
         self.outfit.setEnabled(editable and self.outfit.count() > 1)
         self.approve.setEnabled(editable and bool(self.regions))
@@ -384,8 +347,6 @@ class ReviewWindow(QMainWindow):
         self.approve.setVisible(not approved_list)
         self.reopen_review.setVisible(approved_list)
         self.reopen_review.setEnabled(bool(self.regions) and self.future is None)
-        self.pin_button.setEnabled(bool(self.key))
-        self.pin_button.setText("取消置顶" if self.key in self.pinned else "置顶")
         self.remove_image.setEnabled(bool(self.sheets) and self.future is None)
 
     def load_thumbnail(self, sheet_id, revision, region):
@@ -435,7 +396,6 @@ class ReviewWindow(QMainWindow):
 
     def open_sample(self, sample_id, region):
         sheet = self.store.load(sample_id)
-        self.hide_below.setChecked(False)
         self.refresh(source_key(sheet.path), reveal=True)
         for index, (region_sheet, view) in enumerate(self.regions):
             if region_sheet.id == sample_id and view.seq == region:
@@ -476,7 +436,6 @@ class ReviewWindow(QMainWindow):
 
     def toggle_draw(self):
         checked = self.draw.isChecked()
-        self.canvas.show_roi = False
         if checked:
             self.brush.setChecked(False)
             self.erase.setChecked(False)
@@ -486,15 +445,7 @@ class ReviewWindow(QMainWindow):
         self.draw.setChecked(False)
         self.brush.setChecked(False)
         self.erase.setChecked(False)
-        self.canvas.show_roi = False
         self.canvas.set_tool("select")
-
-    def edit_box(self, tool):
-        self.end_drawing()
-        self.canvas.show_roi = tool == "roi"
-        self.canvas.set_tool(tool)
-        label = "服装参考框" if self.canvas.show_roi else "人物框"
-        self.statusBar().showMessage(f"拖动鼠标重画{label}，按 Esc 取消。", 8000)
 
     def add_region(self, view):
         reusable = next((item for item in self.sheets if not item.views), None)
@@ -505,26 +456,10 @@ class ReviewWindow(QMainWindow):
         else:
             self.sheets.append(self.store.add_person(self.sheets[0], view))
 
-    def draw_region(self, tool, box):
+    def draw_region(self, box):
         try:
-            if tool == "add":
-                self.add_region(make_view(self.image, box))
-                self.rebuild(len(self.regions))
-            elif tool in ("roi", "rebox") and self.active >= 0:
-                sheet, view = self.regions[self.active]
-                current = replace(view)
-                if tool == "roi":
-                    current.roi = box
-                else:
-                    rebox(current, box)
-                    if view.method == "人物框" and view.mask.getextrema() == (255, 255):
-                        current.mask = self.image.crop(box).getchannel("A")
-                    else:
-                        current.method = "人工修正"
-                draft = replace(sheet, views=[current if v is view else v for v in sheet.views])
-                self.store.save(draft)
-                self.sheets[self.sheets.index(sheet)] = draft
-                self.rebuild(self.active)
+            self.add_region(make_view(self.image, box))
+            self.rebuild(len(self.regions))
         except (OSError, ValueError, DatabaseError) as error:
             self.report(error)
         self.end_drawing()
@@ -594,8 +529,6 @@ class ReviewWindow(QMainWindow):
         except (OSError, ValueError, DatabaseError) as error:
             self.report(error)
             return
-        self.pinned.discard(self.key)
-        self.save_pinned()
         self.icons.clear()
         self.refresh(fallback=self.images.currentRow())
 
@@ -631,9 +564,6 @@ class ReviewWindow(QMainWindow):
             dialog.deleteLater()
         if pending:
             keys = [key for key, status in pending.items() if status == "pending"]
-            self.pinned.update(keys)
-            self.save_pinned()
-            self.hide_below.setChecked(False)
             self.refresh(keys[0] if keys else next(iter(pending)), reveal=True)
         if errors:
             self.report(f"{len(errors)} 张图片未导入。\n" + "\n".join(errors[:3]))
@@ -663,75 +593,6 @@ class ReviewWindow(QMainWindow):
         self.future = self.worker.submit(_run_ai, self.store.path, self.store.catalog.path, groups,
                                          self.progress, self.cancelled)
         self.timer.start(100)
-
-    def checkpoint_file(self):
-        return self.store.path.parent / "review_checkpoint.json"
-
-    def pinned_file(self):
-        return self.store.path.parent / "pinned_imports.json"
-
-    def load_pinned(self):
-        path = self.pinned_file()
-        if not path.is_file():
-            return set()
-        try:
-            keys = json.loads(path.read_text(encoding="utf-8"))
-            return {k for k in keys if isinstance(k, str)} if isinstance(keys, list) else set()
-        except (OSError, ValueError):
-            return set()
-
-    def save_pinned(self):
-        try:
-            write_json(self.pinned_file(), sorted(self.pinned))
-        except OSError as error:
-            self.report(error)
-
-    def load_checkpoint(self):
-        path = self.checkpoint_file()
-        if not path.is_file():
-            return None
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) and isinstance(data.get("key"), str) else None
-        except (OSError, ValueError):
-            return None
-
-    def toggle_pin(self):
-        if self.key:
-            self.pinned.symmetric_difference_update({self.key})
-            self.save_pinned()
-            self.refresh(self.key, reveal=True)
-
-    def set_checkpoint(self):
-        if not self.key:
-            return
-        self.checkpoint = {"key": self.key, "title": self.title.text()}
-        try:
-            write_json(self.checkpoint_file(), self.checkpoint)
-        except OSError as error:
-            self.report(error)
-            return
-        self.refresh(self.key, reveal=True)
-        self.statusBar().showMessage(f"节点已设置：{self.title.text()}", 6000)
-
-    def jump_checkpoint(self):
-        if not self.checkpoint:
-            return
-        key = self.checkpoint.get("key")
-        if not key:
-            return
-        self.refresh(key, reveal=True)
-        for row in range(self.images.count()):
-            item = self.images.item(row)
-            if item.data(Qt.ItemDataRole.UserRole) == key:
-                self.images.setCurrentItem(item)
-                self.images.scrollToItem(
-                    item, QAbstractItemView.ScrollHint.PositionAtCenter)
-                return
-
-    def toggle_hide_below(self):
-        self.refresh(self.key if not self.hide_below.isChecked() else None,
-                     fallback=self.images.currentRow())
 
     def show_approved_outfits(self):
         dialog = ApprovedOutfitsDialog(self.store, self)

@@ -67,24 +67,6 @@ def intersect(a: Box, b: Box) -> Box | None:
     return (left, top, right, bottom) if left < right and top < bottom else None
 
 
-def rebox(view: View, newbox: Box):
-    x, y, right, bottom = newbox
-    if right <= x or bottom <= y:
-        raise ValueError("人框的宽和高必须为正数。")
-    offset = (view.box[0] - x, view.box[1] - y)
-
-    def reposition(layer):
-        dest = Image.new("L", (right - x, bottom - y))
-        dest.paste(layer, offset)
-        return dest
-
-    view.mask = reposition(view.mask)
-    if view.cloth_mask is not None:
-        view.cloth_mask = reposition(view.cloth_mask)
-    view.roi = intersect(view.roi, newbox) or default_roi(newbox)
-    view.box = newbox
-
-
 def png_bytes(layer: Image.Image) -> bytes:
     out = io.BytesIO()
     layer.save(out, "PNG", compress_level=1)

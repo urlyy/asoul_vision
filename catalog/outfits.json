@@ -9,7 +9,7 @@
   },
   "zv-0003": {
     "member": "bella",
-    "name": "仙剑-绿"
+    "name": "玉剑传说-绿"
   },
   "zv-0004": {
     "member": "bella",
@@ -21,19 +21,19 @@
   },
   "zv-0006": {
     "member": "fiona",
-    "name": "25年生日-黑"
+    "name": "25年生日会-黑"
   },
   "zv-0007": {
     "member": "eileen",
-    "name": "少妇-黑"
+    "name": "睡衣-黑"
   },
   "zv-0008": {
     "member": "eileen",
-    "name": "酒吧老板-带外套"
+    "name": "25年生日会-披风"
   },
   "zv-0009": {
     "member": "bella",
-    "name": "上校-黑"
+    "name": "军装-黑"
   },
   "zv-0011": {
     "member": "bella",
@@ -41,7 +41,7 @@
   },
   "zv-0012": {
     "member": "bella",
-    "name": "上校-无外套"
+    "name": "军装-无外套"
   },
   "zv-0013": {
     "member": "bella",
@@ -49,11 +49,11 @@
   },
   "zv-0014": {
     "member": "bella",
-    "name": "仙剑-红"
+    "name": "玉剑传说-红"
   },
   "zv-0015": {
     "member": "bella",
-    "name": "企鹅"
+    "name": "小企鹅"
   },
   "zv-0016": {
     "member": "bella",
@@ -63,13 +63,13 @@
     "member": "bella",
     "name": "小天鹅-白"
   },
-  "zv-0018": {
+  "zv-0018": { 
     "member": "bella",
-    "name": "黑红"
+    "name": "团服-黑"
   },
   "zv-0019": {
     "member": "bella",
-    "name": "仙剑-蓝"
+    "name": "玉剑传说-蓝"
   },
   "zv-0020": {
     "member": "bella",
@@ -89,7 +89,7 @@
   },
   "zv-0024": {
     "member": "bella",
-    "name": "pico-红"
+    "name": "天猫精灵"
   },
   "zv-0025": {
     "member": "bella",
@@ -97,15 +97,15 @@
   },
   "zv-0026": {
     "member": "gladys",
-    "name": "披风-黑"
+    "name": "24年生日会-黑-披风"
   },
   "zv-0027": {
     "member": "gladys",
-    "name": "古装-蓝"
+    "name": "古风-蓝"
   },
   "zv-0028": {
     "member": "gladys",
-    "name": "日常"
+    "name": "常服"
   },
   "zv-0029": {
     "member": "gladys",
@@ -113,19 +113,19 @@
   },
   "zv-0030": {
     "member": "gladys",
-    "name": "摇滚"
+    "name": "24年生日会"
   },
   "zv-0031": {
     "member": "gladys",
-    "name": "出道"
+    "name": "25年生日会"
   },
   "zv-0032": {
     "member": "fiona",
-    "name": "格子"
+    "name": "常服-格子"
   },
   "zv-0033": {
     "member": "fiona",
-    "name": "25年生日-粉-屁帘"
+    "name": "25年生日会"
   },
   "zv-0034": {
     "member": "fiona",
@@ -145,7 +145,7 @@
   },
   "zv-0038": {
     "member": "bella",
-    "name": "出道"
+    "name": "常服"
   },
   "zv-0039": {
     "member": "bella",
@@ -153,7 +153,7 @@
   },
   "zv-0040": {
     "member": "bella",
-    "name": "团服紫"
+    "name": "团服-紫"
   },
   "zv-0041": {
     "member": "bella",
@@ -161,7 +161,7 @@
   },
   "zv-0042": {
     "member": "bella",
-    "name": "春节"
+    "name": "新春"
   },
   "zv-0043": {
     "member": "bella",
@@ -169,19 +169,19 @@
   },
   "zv-0044": {
     "member": "bella",
-    "name": "泳装-带外套"
+    "name": "泳装"
   },
   "zv-0045": {
     "member": "bella",
-    "name": "泳装"
+    "name": "泳装-无外套"
   },
   "zv-0046": {
     "member": "bella",
-    "name": "婚纱-黑"
+    "name": "黑拉"
   },
   "zv-0047": {
     "member": "bella",
-    "name": "上校-白"
+    "name": "军装-白"
   },
   "zv-0048": {
     "member": "bella",
@@ -189,7 +189,7 @@
   },
   "zv-0049": {
     "member": "bella",
-    "name": "松鼠睡衣"
+    "name": "小松鼠"
   },
   "zv-0051": {
     "member": "bella",
@@ -197,19 +197,19 @@
   },
   "zv-0052": {
     "member": "diana",
-    "name": "仙剑-蓝"
+    "name": "国风-蓝"
   },
   "zv-0053": {
     "member": "diana",
-    "name": "白-长裙"
+    "name": "22年生日会"
   },
   "zv-0054": {
     "member": "diana",
-    "name": "仙剑-红"
+    "name": "国风-红"
   },
   "zv-0056": {
     "member": "diana",
-    "name": "泳装-带外套"
+    "name": "泳装"
   },
   "zv-0057": {
     "member": "diana",
@@ -217,11 +217,11 @@
   },
   "zv-0058": {
     "member": "diana",
-    "name": "黑然-运动服"
+    "name": "运动服-黑"
   },
   "zv-0059": {
     "member": "diana",
-    "name": "小恶魔"
+    "name": "?2"
   },
   "zv-0060": {
     "member": "diana",
@@ -237,7 +237,7 @@
   },
   "zv-0063": {
     "member": "diana",
-    "name": "蓬蓬裙-黑"
+    "name": "?1"
   },
   "zv-0064": {
     "member": "diana",
@@ -245,11 +245,11 @@
   },
   "zv-0065": {
     "member": "diana",
-    "name": "小帽子"
+    "name": "?3"
   },
   "zv-0066": {
     "member": "diana",
-    "name": "画家"
+    "name": "小画家"
   },
   "zv-0067": {
     "member": "diana",
@@ -257,7 +257,7 @@
   },
   "zv-0068": {
     "member": "eileen",
-    "name": "泳装"
+    "name": "泳装-无外套"
   },
   "zv-0069": {
     "member": "eileen",
@@ -265,19 +265,19 @@
   },
   "zv-0070": {
     "member": "fiona",
-    "name": "出道-带外套"
+    "name": "24年生日会"
   },
   "zv-0071": {
     "member": "fiona",
-    "name": "出道-无外套"
+    "name": "24年生日会-无外套"
   },
   "zv-0072": {
     "member": "fiona",
-    "name": "粉短袖"
+    "name": "常服"
   },
   "zv-0073": {
     "member": "eileen",
-    "name": "泳装-带外套"
+    "name": "泳装"
   },
   "zv-0074": {
     "member": "eileen",
@@ -285,11 +285,11 @@
   },
   "zv-0075": {
     "member": "eileen",
-    "name": "春节"
+    "name": "旗袍-红"
   },
   "zv-0076": {
     "member": "eileen",
-    "name": "出道"
+    "name": "常服"
   },
   "zv-0077": {
     "member": "eileen",
@@ -297,7 +297,7 @@
   },
   "zv-0078": {
     "member": "eileen",
-    "name": "团服紫"
+    "name": "团服-紫"
   },
   "zv-0079": {
     "member": "eileen",
@@ -321,15 +321,15 @@
   },
   "zv-0084": {
     "member": "eileen",
-    "name": "少妇-粉"
+    "name": "睡衣-粉"
   },
   "zv-0085": {
     "member": "eileen",
-    "name": "运动服-黑"
+    "name": "运动服"
   },
   "zv-0086": {
     "member": "eileen",
-    "name": "睡衣"
+    "name": "小狐狸"
   },
   "zv-0087": {
     "member": "eileen",
@@ -337,11 +337,11 @@
   },
   "zv-0088": {
     "member": "eileen",
-    "name": "26生日服-紫"
+    "name": "26年生日会-紫"
   },
   "zv-0089": {
     "member": "eileen",
-    "name": "26生日服-白"
+    "name": "26年生日会-白"
   },
   "zv-0090": {
     "member": "eileen",
@@ -349,11 +349,11 @@
   },
   "zv-0091": {
     "member": "eileen",
-    "name": "仙剑-蓝"
+    "name": "国风-蓝"
   },
   "zv-0092": {
     "member": "eileen",
-    "name": "仙剑-黄"
+    "name": "国风-黄"
   },
   "zv-0093": {
     "member": "eileen",
@@ -361,11 +361,11 @@
   },
   "zv-0095": {
     "member": "eileen",
-    "name": "仙剑-红"
+    "name": "国风-红"
   },
   "zv-0096": {
     "member": "eileen",
-    "name": "狗耳朵运动服"
+    "name": "?4"
   },
   "zv-0097": {
     "member": "eileen",
@@ -373,7 +373,7 @@
   },
   "zv-0098": {
     "member": "diana",
-    "name": "睡衣"
+    "name": "小驴"
   },
   "zv-0099": {
     "member": "diana",
@@ -393,15 +393,15 @@
   },
   "zv-0104": {
     "member": "bella",
-    "name": "黑皮衣"
+    "name": "天猫精灵-黑"
   },
   "zv-0105": {
     "member": "bella",
-    "name": "春节-蓝"
+    "name": "新春-蓝"
   },
   "zv-0106": {
     "member": "eileen",
-    "name": "红长裙"
+    "name": "团服-红"
   },
   "zv-0108": {
     "member": "bella",
@@ -409,11 +409,11 @@
   },
   "zv-0109": {
     "member": "eileen",
-    "name": "黑色古风"
+    "name": "旗袍-黑"
   },
   "zv-0110": {
     "member": "bella",
-    "name": "婚纱-白"
+    "name": "白拉"
   },
   "zv-0111": {
     "member": "bella",
@@ -421,11 +421,11 @@
   },
   "zv-0112": {
     "member": "bella",
-    "name": "运动服粉"
+    "name": "短袖-粉"
   },
   "zv-0113": {
     "member": "bella",
-    "name": "运动服黑"
+    "name": "短袖-黑"
   },
   "zv-0114": {
     "member": "bella",
@@ -437,15 +437,15 @@
   },
   "zv-0116": {
     "member": "diana",
-    "name": "黑皮衣"
+    "name": "pico-黑"
   },
   "zv-0117": {
     "member": "diana",
-    "name": "小书包-带外套"
+    "name": "小书包"
   },
   "zv-0118": {
     "member": "diana",
-    "name": "小书包"
+    "name": "小书包-无外套"
   },
   "zv-0119": {
     "member": "diana",
@@ -469,7 +469,7 @@
   },
   "zv-0124": {
     "member": "diana",
-    "name": "团服紫"
+    "name": "团服"
   },
   "zv-0125": {
     "member": "diana",
@@ -477,7 +477,7 @@
   },
   "zv-0126": {
     "member": "diana",
-    "name": "春节"
+    "name": "旗袍"
   },
   "zv-0127": {
     "member": "diana",
@@ -493,11 +493,11 @@
   },
   "zv-0130": {
     "member": "fiona",
-    "name": "25年生日-裤子"
+    "name": "25年生日会-粉"
   },
   "zv-0131": {
     "member": "eileen",
-    "name": "酒吧老板-白-无外套"
+    "name": "25年生日会-白"
   },
   "zv-0133": {
     "member": "diana",
@@ -505,15 +505,15 @@
   },
   "zv-0134": {
     "member": "eileen",
-    "name": "酒吧老板-黑-无外套"
+    "name": "25年生日会-黑"
   },
   "zv-0135": {
     "member": "bella",
-    "name": "仙剑-紫"
+    "name": "玉剑传说-紫"
   },
   "zv-0136": {
     "member": "bella",
-    "name": "团服蓝"
+    "name": "青花瓷"
   },
   "zv-0137": {
     "member": "eileen",
@@ -525,11 +525,11 @@
   },
   "zv-0140": {
     "member": "eileen",
-    "name": "团服蓝"
+    "name": "团服-蓝"
   },
   "zv-0141": {
     "member": "gladys",
-    "name": "披风-白"
+    "name": "24年生日会-披风"
   },
   "zv-0143": {
     "member": "eileen",
@@ -537,19 +537,19 @@
   },
   "zv-0144": {
     "member": "eileen",
-    "name": "泳装-黄色-带外套"
+    "name": "泳装-黄"
   },
   "zv-0145": {
     "member": "eileen",
-    "name": "酒馆老板-蓝绿色"
+    "name": "25年生日会-绿"
   },
   "zv-0146": {
     "member": "fiona",
-    "name": "短袖-黑"
+    "name": "常服-黑"
   },
   "zv-0147": {
     "member": "gladys",
-    "name": "短袖-黑"
+    "name": "常服-黑"
   },
   "zv-0148": {
     "member": "eileen",
@@ -557,34 +557,34 @@
   },
   "zv-0149": {
     "member": "eileen",
-    "name": "运动服-红发"
+    "name": "运动服-黑"
   },
   "zv-0150": {
     "member": "eileen",
-    "name": "蝴蝶-黑-没外套"
+    "name": "蝴蝶-无外套"
   },
   "zv-0151": {
     "member": "eileen",
-    "name": "泳装-绿色-带外套"
+    "name": "泳装-深绿"
   },
   "zv-0152": {
     "member": "eileen",
-    "name": "春节-蓝色"
+    "name": "旗袍-蓝"
   },
   "zv-0153": {
     "member": "gladys",
-    "name": "古装-红"
+    "name": "古风-红"
   },
   "zv-0154": {
     "member": "diana",
-    "name": "春节-蓝"
+    "name": "旗袍-蓝"
   },
   "zv-0155": {
     "member": "diana",
-    "name": "春节-深蓝"
+    "name": "旗袍-深蓝"
   },
   "zv-0156": {
     "member": "eileen",
-    "name": "泳装-绿色"
+    "name": "泳装-绿"
   }
 }

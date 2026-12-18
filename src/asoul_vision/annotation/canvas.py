@@ -33,7 +33,7 @@ def outline(color, width=1.5, dashed=False):
 
 class SheetCanvas(QGraphicsView):
     viewPicked = Signal(int)
-    boxDrawn = Signal(str, object)
+    boxDrawn = Signal(object)
     strokeStarted = Signal()
     strokeFinished = Signal()
     hint = Signal(str)
@@ -55,7 +55,6 @@ class SheetCanvas(QGraphicsView):
         self.tool = "select"
         self.layer = "person"
         self.show_mask = True
-        self.show_roi = True
         self.hide_solid_mask = False
         self.brush_size = 22
         self._drag = None
@@ -253,9 +252,6 @@ class SheetCanvas(QGraphicsView):
             painter.drawRect(bounds)
             painter.setPen(outline(color, 2.3 if selected else 1.8))
             painter.drawRect(bounds)
-            if selected and self.show_roi:
-                painter.setPen(outline("#eaa144", 2, True))
-                painter.drawRect(fit_box(view.roi))
             painter.save()
             painter.translate(bounds.topLeft())
             painter.scale(1 / scale, 1 / scale)
@@ -289,11 +285,8 @@ class SheetCanvas(QGraphicsView):
         return min(hits, key=lambda i: fit_box(self.views[i].box).width() * fit_box(self.views[i].box).height())
 
     def _limit(self, point):
-        bounds = (0, 0, *self.size_px)
-        if self.tool == "roi" and 0 <= self.active < len(self.views):
-            bounds = self.views[self.active].box
-        x0, y0, x1, y1 = bounds
-        return QPointF(max(x0, min(x1, point.x())), max(y0, min(y1, point.y())))
+        width, height = self.size_px
+        return QPointF(max(0, min(width, point.x())), max(0, min(height, point.y())))
 
     def mousePressEvent(self, event):
         pos = event.position().toPoint()
@@ -313,7 +306,7 @@ class SheetCanvas(QGraphicsView):
         elif self.tool in ("brush", "erase"):
             if self.active >= 0 and fit_box(self.views[self.active].box).contains(point):
                 self._begin_stroke(point)
-        elif self.tool == "add" or self.active >= 0:
+        elif self.tool == "add":
             self._drag = self._limit(point)
             self._drag_end = self._drag
         else:
@@ -355,7 +348,7 @@ class SheetCanvas(QGraphicsView):
             self._drag = self._drag_end = None
             if rect.width() >= 4 and rect.height() >= 4:
                 box = (math.floor(rect.left()), math.floor(rect.top()), math.ceil(rect.right()), math.ceil(rect.bottom()))
-                self.boxDrawn.emit(self.tool, box)
+                self.boxDrawn.emit(box)
             else:
                 self.hint.emit("从一角按住左键，拖到矩形的对角。")
             self.viewport().update()
