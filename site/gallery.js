@@ -228,6 +228,11 @@ function addCollection(member, outfits) {
       history.replaceState({galleryTop: main.scrollTop}, "");
     });
     link.append(portrait, outfit.name);
+    if (outfit.video_count) {
+      const count = outfit.video_count + " 场录播";
+      link.append(node("small", count));
+      link.setAttribute("aria-label", link.getAttribute("aria-label") + "，" + count);
+    }
     item.append(link);
     list.append(item);
   }
@@ -235,33 +240,28 @@ function addCollection(member, outfits) {
   gallery.append(section);
 }
 
-// 录播清单为空时只预览版式，不生成虚构的视频链接。
-const examples = [
-  ["2025-07-27", "【枝江综艺】2025.7.27 枝江合宿夜【直播录像】"],
-  ["2025-07-19", "【周末歌回】2025.7.19 夏夜点歌台【直播录像】"],
-  ["2025-07-12", "【枝江日常】2025.7.12 今天一起去海边吧！【直播录像】"],
-  ["2025-06-28", "【舞蹈专场】2025.6.28 练习室的周六下午【直播录像】"],
-  ["2025-06-21", "【枝江夜谈】2025.6.21 夏天的第一封来信【直播录像】"],
-  ["2025-06-14", "【枝江综艺】2025.6.14 默契大考验【直播录像】"],
-];
-
 function videoCard(record) {
   const card = node("li");
-  const link = node(record.bvid ? "a" : "div");
-  if (record.bvid) {
-    link.href = "https://www.bilibili.com/video/" + record.bvid + "/";
-    link.target = "_blank";
-    link.rel = "noopener";
-  }
-  const cover = node("span");
-  cover.className = "video-cover";
-  if (record.cover) {
-    const img = node("img");
-    img.alt = "";
-    img.loading = "lazy";
-    img.src = record.cover + assetVersion;
-    img.onerror = () => img.remove();
-    cover.append(img);
+  const link = node("a");
+  link.href = "https://www.bilibili.com/video/" + record.bvid + "/";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  card.append(link);
+  if (record.part) {
+    const seconds = record.seconds;
+    const clock = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(n => String(n).padStart(2, "0")).join(":");
+    const badge = node("a", "P" + record.part + " · " + clock);
+    badge.className = "video-point";
+    badge.title = "点击跳到这款服装的截图位置";
+    const point = new URL(link.href);
+    if (record.part > 1) point.searchParams.set("p", record.part);
+    point.searchParams.set("t", seconds);
+    link.href = point.href;
+    badge.href = link.href;
+    badge.target = "_blank";
+    badge.rel = "noopener noreferrer";
+    card.append(badge);
   }
   const title = node("span");
   title.className = "video-title";
@@ -270,7 +270,7 @@ function videoCard(record) {
   const tag = record.title.match(/【[^【】]{1,8}】$/);
   if (tag) title.append(record.title.slice(0, tag.index), node("span", tag[0]));
   else title.textContent = record.title;
-  link.append(cover, title);
+  link.prepend(title);
 
   const info = node("div");
   info.className = "video-meta";
@@ -278,11 +278,11 @@ function videoCard(record) {
   const time = node("time", year + "年" + Number(month) + "月" + Number(day) + "日");
   time.dateTime = record.date.slice(0, 10);
   info.append(node("span", record.up), " · ", time);
-  card.append(link, info);
+  link.append(info);
   return card;
 }
 
-function showVideos(item, demo) {
+function showVideos(item) {
   // 从图鉴进入时复用历史记录里的滚动位置，独立打开时使用普通链接。
   if (document.referrer === new URL(".", document.baseURI).href && history.length > 1) {
     videos.querySelector(".gallery-back").addEventListener("click", event => {
@@ -296,45 +296,48 @@ function showVideos(item, demo) {
   videos.style.setProperty("--theme", themeColors[item.member]);
   setPreview(videos.querySelector("header img"), item);
   videos.querySelector("h1").textContent = item.name;
-  videos.querySelector("header p").textContent = names[item.member] + " · " + (demo ? "录播示例" : count + " 场录播");
+  videos.querySelector("header p").textContent = names[item.member] + " · " + count + " 场录播";
   const grid = videos.querySelector(".video-grid");
-  const more = document.querySelector("#more");
-  if (demo) {
-    for (const [date, title] of examples) grid.append(videoCard({title, date, up: "示例录播室"}));
-    return;
-  }
+  const pager = videos.querySelector("#pager");
   if (!count) {
     videos.querySelector(".empty").hidden = false;
     return;
   }
-  let page = 1;
-  const observer = new IntersectionObserver(entries => {
-    if (entries.some(entry => entry.isIntersecting)) loadPage();
-  }, {root: main, rootMargin: "0px 0px 160px"});
-
+  const pages = Math.ceil(count / Number(pager.dataset.pageSize));
+  const requested = Number(new URLSearchParams(location.search).get("page"));
+  const page = Math.min(pages, Math.max(1, Math.floor(requested) || 1));
+  function addPage(n, text) {
+    const link = node("a", text);
+    link.href = item.route + "/?page=" + n;
+    if (n === page) link.setAttribute("aria-current", "page");
+    pager.append(link);
+  }
+  if (pages > 1) {
+    pager.hidden = false;
+    if (page > 1) addPage(page - 1, "上一页");
+    for (let n = 1; n <= pages; n++) {
+      if (n === 1 || n === pages || Math.abs(n - page) <= 1) addPage(n, n);
+      else if (Math.abs(n - page) === 2) pager.append(node("span", "…"));
+    }
+    if (page < pages) addPage(page + 1, "下一页");
+  }
   async function loadPage() {
-    if (more.disabled || grid.childElementCount >= count) return;
-    observer.disconnect();
-    more.hidden = false;
-    more.disabled = true;
-    more.textContent = "加载中…";
+    const message = videos.querySelector(".empty");
+    message.hidden = false;
+    message.textContent = "加载中…";
     try {
       const response = await fetch("media/videos/" + item.id + "/" + page + ".json" + assetVersion);
       if (!response.ok) throw Error("录播加载失败");
       const records = await response.json();
       if (!records.length) throw Error("录播列表为空");
-      grid.append(...records.map(videoCard));
-      page++;
-      more.hidden = grid.childElementCount >= count;
-      more.textContent = "加载更多";
-      if (!more.hidden) observer.observe(more);
+      grid.replaceChildren(...records.map(videoCard));
+      message.hidden = true;
     } catch {
-      more.textContent = "加载失败，点击重试";
-    } finally {
-      more.disabled = false;
+      const retry = node("button", "加载失败，点击重试");
+      retry.onclick = loadPage;
+      message.replaceChildren(retry);
     }
   }
-  more.onclick = loadPage;
   loadPage();
 }
 
@@ -363,7 +366,7 @@ async function start() {
     document.querySelector('nav a[href="#gallery"]').setAttribute("aria-current", "page");
     home.hidden = true;
     videos.hidden = false;
-    showVideos(current, data.outfits.every(item => !item.video_count));
+    showVideos(current);
     return;
   }
 

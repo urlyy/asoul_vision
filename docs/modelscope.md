@@ -4,7 +4,7 @@ Full 版已内置模型。第一次使用 Lite 版时，请把与程序版本匹
 
 ## Lite 用户
 
-1. 从 Lite 打开[魔搭仓库](https://www.modelscope.cn/models/urlyydesu/asoul_vision)，找到与程序版本匹配的文件夹。例如，0.0.1 对应 `master` 分支的 `v0.0.1/`。只有该版本的模型发布后才能下载。
+1. 在 [v1.0.0 模型目录](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0)下载 1.0.0 版的运行文件，共约 1.97 GB。其他版本请在[文件列表](https://www.modelscope.cn/models/urlyydesu/asoul_vision/files)中选择与应用版本一致的目录。
 2. 下载下列六个文件，直接放入 `models/`。保留文件名，不要嵌套版本目录。无需替换 `runtime/` 内的文件。
 
    ```text
@@ -17,15 +17,15 @@ Full 版已内置模型。第一次使用 Lite 版时，请把与程序版本匹
      review-policy.json
    ```
 
-3. 若程序提示文件缺失或校验失败，请核对版本和路径，再重新下载出错的文件。Lite 使用随程序安装的清单，单独复制仓库中的 `manifest.json` 无法修复不匹配的模型。
+3. 重新开启识别。若程序提示文件缺失或校验失败，请核对版本和路径，再重新下载出错的文件。[清单](https://www.modelscope.cn/models/urlyydesu/asoul_vision/resolve/master/v1.0.0/manifest.json)列出了文件大小和 SHA-256。Lite 使用随程序安装的清单，无需下载或替换它。
 
-已安装 uv 的用户也可以用 [ModelScope Hub CLI](https://pypi.org/project/modelscope-hub/0.7.3/) 下载。以下以 0.0.1 为例，其他版本请替换命令中的版本目录。
+已安装 uv 的用户也可以用 [ModelScope Hub CLI](https://pypi.org/project/modelscope-hub/0.7.3/) 下载。以下以 1.0.0 为例，其他版本请替换命令中的版本目录。
 
 ```sh
-uvx --default-index https://pypi.org/simple --from modelscope-hub==0.7.3 ms-hub download urlyydesu/asoul_vision v0.0.1/person-yolo26n.onnx v0.0.1/person-yolo26s.onnx v0.0.1/member-outfit-dinov3.onnx v0.0.1/member-outfit-review.onnx v0.0.1/member-outfit-visibility.onnx v0.0.1/review-policy.json --revision master --local-dir download
+uvx --default-index https://pypi.org/simple --from modelscope-hub==0.7.3 ms-hub download urlyydesu/asoul_vision v1.0.0/person-yolo26n.onnx v1.0.0/person-yolo26s.onnx v1.0.0/member-outfit-dinov3.onnx v1.0.0/member-outfit-review.onnx v1.0.0/member-outfit-visibility.onnx v1.0.0/review-policy.json --revision master --local-dir download
 ```
 
-命令会保留子目录。将 `download/v0.0.1/` 内的六个文件复制到安装目录的 `models/` 即可。
+命令会保留子目录。将 `download/v1.0.0/` 内的六个文件复制到安装目录的 `models/` 即可。
 
 ## 源码环境与 CI
 
@@ -53,4 +53,4 @@ python tools/modelscope_models.py
 python tools/modelscope_models.py --upload
 ```
 
-工具创建临时目录，只复制六个已校验的文件和同份 `manifest.json`，再次核验后调用 `ms-hub upload`。模型仓库的 `master` 分支按版本分目录保存，各版本的下载链接形如 `https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v0.0.1`。请勿在同一版本目录内换用其他权重，以免已发布的安装包校验失败。
+工具创建临时目录，只复制六个已校验的文件和同份 `manifest.json`，再次核验后调用 `ms-hub upload`。模型仓库的 `master` 分支按版本分目录保存，各版本的下载链接形如 `https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0`。请勿在同一版本目录内换用其他权重，以免已发布的安装包校验失败。

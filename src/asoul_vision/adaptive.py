@@ -80,7 +80,17 @@ def enable_adaptive(pipeline):
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="device-probe")
     pipeline.probe_pool = pool
     det = pipeline.detector
-    det.model = det.primary.model = det.zoom.model = AdaptiveSession(DETECTORS[0], det.model, pool)
+
+    def route(model):
+        return AdaptiveSession(DETECTORS[0], model, pool)
+
+    shared = det.zoom.model is det.model
+    det.model = det.primary.model = route(det.model)
+    det.zoom_wrapper = route
+    if shared:
+        det.zoom.model = det.model
+    elif det.zoom.model is not None:
+        det.zoom.model = route(det.zoom.model)
     det.check.model = AdaptiveSession(DETECTORS[1], det.check.model, pool)
     pipeline.joint = AdaptiveSession(CLASSIFIERS[0], pipeline.joint, pool)
     review = pipeline.reviewer
@@ -94,4 +104,7 @@ def device_summary(pipeline):
         return "部分CPU/部分GPU" if len(devices) > 1 else devices.pop()
 
     det, review = pipeline.detector, pipeline.reviewer
-    return f"检测模型({label(det.model, det.check.model)}) · 分类模型({label(pipeline.joint, review.net, review.specialist.net)})"
+    detectors = [det.model, det.check.model]
+    if det.zoom.model is not None:
+        detectors.append(det.zoom.model)
+    return f"检测模型({label(*detectors)}) · 分类模型({label(pipeline.joint, review.net, review.specialist.net)})"

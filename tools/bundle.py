@@ -100,6 +100,7 @@ if bundle.exists():
     shutil.rmtree(bundle)
 bundle.mkdir()
 shutil.copy2(root / "LICENSE", bundle / "LICENSE")
+shutil.copy2(root / "docs/DINOv3-LICENSE.md", bundle / "DINOv3-LICENSE.md")
 # Keep the worker independent of the developer checkout and the review library.
 runtime = (prepare_macos() if macos else prepare_windows()) / "asoul_vision"
 source = root / "src/asoul_vision"

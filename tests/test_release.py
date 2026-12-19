@@ -1,8 +1,10 @@
 """Public guide builds use the shared outfit directory and aggregate statistics only."""
 
 import json
+import sqlite3
 import unittest
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -111,7 +113,31 @@ class TemporaryGuideTests(unittest.TestCase):
         self.assertEqual(items["zv-0003"]["count"], 0)
         self.assertIsNone(items["zv-0003"]["preview"])
 
-    def test_recording_pages_covers_and_rebuild(self):
+    def test_recording_points_survive_rebuild_and_rename(self):
+        record = dict(bvid="BV1xx411c7mA", date="2026-01-01", title="场次", up="频道",
+                      outfits={"zv-0001": [1, 0], "zv-0002": [2, 60]})
+        write(self.site / "recordings.json", [record])
+        build_site.build(self.output)
+        self.roster["zv-0001"]["name"] = "改名"
+        write(self.catalog, self.roster)
+        build_site.build(self.output)
+        for key, point in record["outfits"].items():
+            (item,) = read(self.output / "media/videos" / key / "1.json")
+            self.assertEqual([item["part"], item["seconds"]], point)
+
+    def test_invalid_timestamp_does_not_replace_last_good_site(self):
+        build_site.build(self.output)
+        previous = (self.output / "index.html").read_bytes()
+        for point in (None, [1], [0, 12], [1, -1], [True, 12], [1, 2.5]):
+            with self.subTest(point=point):
+                record = dict(bvid="BV1xx411c7mA", date="2026-01-01", title="场次",
+                              up="频道", outfits={"zv-0001": point})
+                write(self.site / "recordings.json", [record])
+                with self.assertRaisesRegex(ValueError, "Invalid timestamp"):
+                    build_site.build(self.output)
+                self.assertEqual((self.output / "index.html").read_bytes(), previous)
+
+    def test_recording_pages_omit_covers_and_rebuild(self):
         site, output = self.site, self.output
         keys = tuple(self.roster)
         assets = {"index.html", *build_site.ASSETS, "media/catalog.json"}
@@ -125,30 +151,31 @@ class TemporaryGuideTests(unittest.TestCase):
         manifest.write_text(json.dumps(rows), encoding="utf8")
         covers = site / "covers" / keys[0]
         covers.mkdir(parents=True)
-        allowed = {}
         for row, ext in zip(rows, ("webp", "jpg", "jpeg", "png")):
             path = covers / f"{row['bvid']}.{ext}"
             Image.new("RGB", (16, 9)).save(path)
-            allowed[row["bvid"]] = path.relative_to(site).as_posix()
         (covers / "BV1xx411c7mZ.jpg").touch()
         (covers / "BV1xx411c7mE.txt").touch()
-        for name in ("annotations.jsonl", "media/scene-1-mask.png", "media/scene-1.webp"):
+        for name in ("annotations.jsonl", "media/scene-1-mask.png", "media/scene-1.webp",
+                     "review.html", "media/temporary.html"):
             (site / name).touch()
         build_site.build(output)
+        self.assertFalse((output / "review.html").exists())
+        self.assertFalse((output / "media/temporary.html").exists())
 
         videos = output / "media/videos"
         pages = [json.loads((videos / keys[0] / f"{n}.json").read_text("utf8")) for n in (1, 2)]
         self.assertEqual([len(page) for page in pages], [12, 2])
         expected = [
-            dict(bvid=r["bvid"], date=r["date"], title=r["title"], up=r["up"], cover=allowed.get(r["bvid"]))
+            dict(bvid=r["bvid"], date=r["date"], title=r["title"], up=r["up"])
             for r in reversed(rows)
         ]
         self.assertEqual(pages[0] + pages[1], expected)
         shared = json.loads((videos / keys[1] / "1.json").read_text("utf8"))
-        self.assertEqual(shared, [dict(expected[-1], cover=None)])
+        self.assertEqual(shared, [expected[-1]])
         self.assertFalse((videos / keys[2] / "1.json").exists())
         copied = {p.relative_to(output).as_posix() for p in (output / "covers").rglob("*") if p.is_file()}
-        self.assertEqual(copied, set(allowed.values()))
+        self.assertFalse(copied)
 
         for name in ("plates/zv-0001-0.webp", "bella-旧名/index.html"):
             (output / name).parent.mkdir(parents=True)
@@ -158,6 +185,23 @@ class TemporaryGuideTests(unittest.TestCase):
         files = {p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file()}
         routes = {f"{key}/index.html" for key in keys}
         self.assertEqual(files, assets | routes)
+
+    def test_refresh_counts_approved_views_even_before_training_sync(self):
+        dataset = self.site.parent / "training"
+        review = dataset / "review"
+        review.mkdir(parents=True)
+        write(dataset / "annotations.jsonl", {"people": []})
+        with closing(sqlite3.connect(review / "labels.sqlite3")) as db:
+            db.executescript("""
+                CREATE TABLE sheets(id, sha256, member, outfit_id, status);
+                CREATE TABLE views(sheet);
+                INSERT INTO sheets VALUES (1, 'a', 'bella', 'zv-0001', 'known'),
+                    (2, 'a', 'diana', 'zv-0002', 'known'), (3, 'b', 'bella', 'zv-0001', 'pending');
+                INSERT INTO views VALUES (1), (1), (2), (3);
+            """)
+        gallery.build(dataset, self.site / "media")
+        self.assertEqual(read(self.site / "stats.json"),
+                         {"images": 1, "counts": {"zv-0001": 2, "zv-0002": 1}})
 
     def test_refresh_keeps_existing_preview_and_only_exports_aggregates(self):
         dataset = self.site.parent / "training"

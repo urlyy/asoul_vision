@@ -31,6 +31,7 @@ class InferenceTests(unittest.TestCase):
     def load(self, name):
         self.loaded.append(name)
         net = Mock()
+        net.get_providers.return_value = ["CPUExecutionProvider"]
         net.get_modelmeta.return_value.custom_metadata_map = dict(
             pairs=json.dumps(self.pairs), side="8", threshold="6", gap_weight="2", defer_below="10"
         )
@@ -82,6 +83,38 @@ class InferenceTests(unittest.TestCase):
             },
         )
         json.dumps(all_people, allow_nan=False)
+
+    def test_adapter_requires_a_margin_for_each_crop(self):
+        pipeline = Pipeline(cascade=False)
+        pipeline.has_adapter = True
+        logits = np.array([[10., 1.]])
+        for output in ([logits], [logits, np.zeros_like(logits)]):
+            pipeline.joint.run.return_value = output
+            with self.assertRaisesRegex(ValueError, "输出维度"):
+                pipeline.classify(self.image, self.boxes[:1])
+
+    def test_adapter_blocks_revival_and_can_correct_a_pair(self):
+        pipeline = Pipeline(cascade=False)
+        pipeline.has_adapter = True
+        pipeline.joint.run.return_value = [
+            np.array([[10., 1.], [6., 5.]]),
+            np.array([[0., 0., -1.], [0., 3., 1.]]),
+        ]
+        rejected, corrected = pipeline.classify(self.image, self.boxes[:2], include_rank=True)
+        self.assertEqual(rejected["outfit_status"], "unknown")
+        self.assertNotIn("_joint_evidence", rejected)
+        self.assertEqual(corrected["outfit_id"], "dress")
+
+    def test_adapter_preserves_an_accepted_pair_on_a_near_tie(self):
+        pipeline = Pipeline(cascade=False)
+        pipeline.has_adapter = True
+        pipeline.joint.run.return_value = [
+            np.array([[7., 5.], [7., 5.]]),
+            np.array([[0., 2.2, 1.], [0., 2.2, -1.]]),
+        ]
+        kept, blocked = pipeline.classify(self.image, self.boxes[:2])
+        self.assertEqual(kept["outfit_id"], "coat")
+        self.assertEqual(blocked["outfit_status"], "unknown")
 
     def test_crop_order_across_batches_and_empty_input(self):
         pipeline = Pipeline(cascade=False)

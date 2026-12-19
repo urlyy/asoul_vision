@@ -92,7 +92,7 @@ class ClassifierSession:
 
     def run(self, outputs, inputs):
         try:
-            scores = [self.model.run(outputs, {"rgb": crop[None]})[0] for crop in inputs["rgb"]]
-            return [np.concatenate(scores)]
+            batches = [self.model.run(outputs, {"rgb": crop[None]}) for crop in inputs["rgb"]]
+            return [np.concatenate(scores) for scores in zip(*batches, strict=True)]
         except Exception as exc:
             raise CoreMLError(f"Core ML 分类失败（{self.path.name}），请切换到 CPU。") from exc

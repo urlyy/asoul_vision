@@ -18,12 +18,20 @@
   <img src="site/media/scene-1-annotated.webp" width="100%" alt="五人同屏时显示成员名和衣款的效果">
 </p>
 
+## 识别与图鉴
+
+1.0 版支持 5 位成员的 147 款服装。识别在本机完成。遇到海报、背景物品或其他成员时，程序会尝试过滤这些画面。没有把握的结果默认不显示。
+
+[服装图鉴](https://urlyy.github.io/asoul_vision/#gallery)已收录 1,599 场录播。点选衣款可按时间倒序浏览相关录播，点击标题或时间会在新标签页打开 B 站并跳到对应分 P 和时间点。时间取自识别截图，可能晚于换装时刻。
+
+在 662 张完整截图的 963 个标注人物中，模型认对了 950 人，漏检 10 人，将 3 人判为未知，另有 7 个多报的框。这组结果只衡量整帧检测和衣款识别。详见[评测口径](docs/evaluation.md)和[实时识别流程](docs/inference.md)。
+
 ## Windows App
 
 | 安装包 | 适合谁 | 模型放在哪里 |
 | --- | --- | --- |
-| **Full** | 希望随应用一起安装模型的用户 | 六个运行文件随安装包提供 |
-| **Lite** | 希望单独管理模型的用户 | 按[魔搭下载说明](docs/modelscope.md)把匹配版本的文件放进安装目录下的 `models/` |
+| [**Full**](https://github.com/urlyy/asoul_vision/releases/download/v1.0.0/asoul_vision_1.0.0_full_x64-setup.exe) | 初次使用，想一次装好模型 | 六个运行文件随安装包提供 |
+| [**Lite**](https://github.com/urlyy/asoul_vision/releases/download/v1.0.0/asoul_vision_1.0.0_lite_x64-setup.exe) | 想单独管理模型 | 按[下载说明](docs/modelscope.md)将[魔搭 v1.0.0 模型](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0)放进安装目录下的 `models/` |
 
 两个版本使用相同的检测器、分类器和复核策略。任选一个安装即可。Full 已含全部识别模型。两个版本首次开启识别时都需要联网安装 Python 推理依赖。安装包和权重以发布页实际提供的版本为准。
 
@@ -36,13 +44,17 @@ App 启动后自动识别主显示器上的画面。你可以在设置窗口切�
 - 支持截图排除的录屏工具默认看不到识别框。需要录制标签时，取消「截图时隐藏识别框和标签」。
 - 更新时程序校验签名，Full 和 Lite 分别更新。安装或启动失败可在「打开日志目录」查看记录，路径是 `%LOCALAPPDATA%\io.github.urlyy.asoul-vision\logs`。
 
-1,251 张完整测试截图共标注了 1,744 人。本地模型认对了其中 1,719 人，要求位置、成员和衣款都正确。另有 22 次错报。[评测口径](docs/evaluation.md)与[运行开销](docs/inference.md)分开记录。
+### 自定义识别框里的衣款名
+
+Windows 的 Full 和 Lite 版都支持修改衣款名。退出应用，在 `asoul_vision.exe` 所在的安装目录里打开 `runtime\catalog\outfits.json`，例如 `asoul_vision\runtime\catalog\outfits.json`。
+
+找到对应成员的衣款，只改 `name` 的值，例如把 `"name": "婚纱-黑"` 改成 `"name": "黑色婚纱"`。保留衣款 ID 和 `member`，同一成员的衣款名不能重复。用 UTF-8 保存后重新启动应用，识别框就会显示新名称。更新应用可能覆盖本地修改，建议先备份。
 
 ## macOS App
 
 支持 Apple Silicon Mac（macOS 14 及以上）。应用内置 Python、推理依赖和模型，首次启动也可离线使用。也可以[从源码构建](docs/release.md#macos-本地构建)。
 
-1. 从[发布页](https://github.com/urlyy/asoul_vision/releases/latest)下载以 `full_macos_arm64.zip` 结尾的文件。解压后将 `asoul_vision.app` 拖到「应用程序」，双击打开。
+1. 下载 [Mac Full 1.0.0](https://github.com/urlyy/asoul_vision/releases/download/v1.0.0/asoul_vision_1.0.0_full_macos_arm64.zip)。解压后将 `asoul_vision.app` 拖到「应用程序」，双击打开。
 2. Mac 版使用临时签名，未经 Apple 公证。若系统提示无法验证开发者，确认下载来源可信且文件未被改动后，打开「系统设置 → 隐私与安全性」，向下滚动，点「仍要打开」，再点「打开」。若提示文件已损坏或含恶意软件，请停止安装。详见 [Apple 的打开说明](https://support.apple.com/zh-cn/102445)。
 3. 点「开启识别」，按提示允许录制屏幕，选择「退出并重新打开」。授权后默认识别主显示器，可在窗口中切换显示器或停止识别。
 

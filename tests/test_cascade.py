@@ -40,6 +40,7 @@ class CascadeTests(unittest.TestCase):
 
     def test_explicit_confirmation_model_does_not_load_production_weights(self):
         primary = Mock(threshold=0.5, size=640)
+        primary.model.get_providers.return_value = ["CPUExecutionProvider"]
         confirm = Mock(threshold=0.5, size=640)
         with patch("asoul_vision.cascade.PersonDetector") as factory:
             detector = ReviewedDetector(primary, confirm)
@@ -48,6 +49,24 @@ class CascadeTests(unittest.TestCase):
         self.assertEqual((primary.threshold, confirm.threshold), (0.2, 0.2))
         self.assertEqual((detector.zoom.size, detector.zoom.threshold), (960, 0.5))
         self.assertIs(detector.zoom.model, primary.model)
+
+    def test_cuda_zoom_loads_once_only_when_needed(self):
+        primary = Mock(threshold=0.5, size=640)
+        primary.model.get_providers.return_value = ["CUDAExecutionProvider"]
+        primary.boxes = Mock(return_value=[(self.left, 0.8)])
+        confirm = Mock()
+        confirm.boxes.return_value = [(self.left, 0.8)]
+        with patch("asoul_vision.cascade.session") as load:
+            detector = ReviewedDetector(primary, confirm)
+            detector.boxes(self.image)
+            load.assert_not_called()
+            primary.boxes.return_value = []
+            detector.zoom.boxes = Mock(return_value=[(self.left, 0.9)])
+            for _ in range(2):
+                self.assertEqual(detector.boxes(self.image), [(self.left, 0.8)])
+            load.assert_called_once_with(primary.model_name)
+            self.assertIs(detector.zoom.model, load.return_value)
+            self.assertIsNot(primary.model, detector.zoom.model)
 
     def test_recover_only_a_verified_weak_box_and_a_distinct_addition(self):
         d = self.detector(

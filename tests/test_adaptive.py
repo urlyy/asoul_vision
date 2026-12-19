@@ -55,14 +55,18 @@ class AdaptiveTests(unittest.TestCase):
         r.cpu.run.assert_called_once_with(None, {"x": 1})
         self.assertIs(r.active, r.cpu)
 
-    def test_routes_are_independent_and_zoom_shares_primary(self):
+    def test_routes_are_independent_and_cuda_zoom_is_lazy(self):
         p = Mock()
         p.detector.model, p.detector.check.model, p.joint, p.reviewer.net, p.reviewer.specialist.net = (
             model("CUDA") for _ in range(5)
         )
+        p.detector.zoom.model = None
         enable_adaptive(p)
         self.addCleanup(p.probe_pool.shutdown)
-        self.assertIs(p.detector.primary.model, p.detector.zoom.model)
+        self.assertIsNone(p.detector.zoom.model)
+        zoom = p.detector.zoom_wrapper(model("CUDA"))
+        self.assertIsInstance(zoom, AdaptiveSession)
+        self.assertIsNot(zoom.gpu, p.detector.primary.model.gpu)
         self.assertEqual(device_summary(p), "检测模型(GPU) · 分类模型(GPU)")
         with patch("asoul_vision.adaptive.session", return_value=model("CPU")) as load:
             r = p.detector.model

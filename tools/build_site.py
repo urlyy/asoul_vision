@@ -56,7 +56,8 @@ def public_catalog():
 def recording_pages(outfits):
     videos = {item["id"]: [] for item in outfits}
     seen = set()
-    for record in json.loads((SITE / "recordings.json").read_text(encoding="utf8")):
+    records = json.loads((SITE / "recordings.json").read_text("utf8"))
+    for record in records:
         bvid = record["bvid"]
         if not re.fullmatch(r"BV[0-9A-Za-z]{10}", bvid) or bvid in seen:
             raise ValueError(f"Invalid or duplicate video: {bvid}")
@@ -65,20 +66,23 @@ def recording_pages(outfits):
         datetime.strptime(date, "%Y-%m-%dT%H:%M" if "T" in date else "%Y-%m-%d")
         if not record["title"].strip() or not record["up"].strip():
             raise ValueError(f"Missing title or uploader: {bvid}")
-        for key in set(record["outfits"]):
+        points = record["outfits"]
+        # Older lists contain outfit IDs only. New records map each ID to a timestamp.
+        if not isinstance(points, (dict, list)):
+            raise ValueError(f"Invalid outfit list for {bvid}")
+        for key in dict.fromkeys(points):
             if key not in videos:
                 raise ValueError(f"Unknown outfit {key} for {bvid}")
-            cover = next(
-                (
-                    f"covers/{key}/{bvid}.{ext}"
-                    for ext in ("webp", "jpg", "jpeg", "png")
-                    if (SITE / "covers" / key / f"{bvid}.{ext}").is_file()
-                ),
-                None,
-            )
-            videos[key].append(
-                dict(bvid=bvid, title=record["title"], up=record["up"], date=date, cover=cover)
-            )
+            entry = dict(bvid=bvid, title=record["title"], up=record["up"], date=date)
+            if isinstance(points, dict):
+                point = points[key]
+                if not isinstance(point, list) or len(point) != 2:
+                    raise ValueError(f"Invalid timestamp for {bvid} / {key}")
+                part, seconds = point
+                if type(part) is not int or part < 1 or type(seconds) is not int or seconds < 0:
+                    raise ValueError(f"Invalid timestamp for {bvid} / {key}")
+                entry.update(part=part, seconds=seconds)
+            videos[key].append(entry)
     for entries in videos.values():
         entries.sort(key=lambda entry: entry["date"], reverse=True)
     return videos
@@ -111,9 +115,6 @@ def write_pages(staging):
             write(name, (SITE / name).read_bytes())
         entries = videos[key]
         item["video_count"] = len(entries)
-        for entry in entries:
-            if entry["cover"]:
-                write(entry["cover"], (SITE / entry["cover"]).read_bytes())
         for start in range(0, len(entries), PAGE_SIZE):
             page = start // PAGE_SIZE + 1
             write(f"media/videos/{key}/{page}.json", encode_json(entries[start : start + PAGE_SIZE]))
@@ -121,6 +122,7 @@ def write_pages(staging):
 
     revision = assets.hexdigest()[:12]
     template = (SITE / "index.html").read_text(encoding="utf8")
+    template = template.replace('data-page-size=""', f'data-page-size="{PAGE_SIZE}"')
     for name in ASSETS:
         template = template.replace(f'"{name}"', f'"{name}?v={revision}"')
     (staging / "index.html").write_text(template, encoding="utf8")
@@ -174,4 +176,5 @@ def build(output: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    build(parser.parse_args().output)
+    args = parser.parse_args()
+    build(args.output)

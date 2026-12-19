@@ -44,10 +44,21 @@ class ReviewedDetector:
         self.primary.threshold = 0.20
         self.check = confirm if confirm is not None else PersonDetector(DETECTORS[1], size=640)
         self.check.threshold = 0.20
-        # Share ONNX weights but retain a separate last-frame cache for each scale.
+        # Keep separate frame caches. Alternating shapes on one CUDA session is costly.
         self.zoom = copy(primary)
         self.zoom.size = 960
         self.zoom.threshold = self.threshold
+        self.zoom_wrapper = None
+        if next(iter(primary.model.get_providers()), None) == "CUDAExecutionProvider":
+            self.zoom.model = None
+
+    def _zoom_boxes(self, image):
+        if self.zoom.model is None:
+            model = session(self.zoom.model_name)
+            if self.zoom_wrapper is not None:
+                model = self.zoom_wrapper(model)
+            self.zoom.model = model
+        return self.zoom.boxes(image)
 
     def boxes_with_weak(self, image):
         proposals = self.primary.boxes(image)
@@ -69,7 +80,7 @@ class ReviewedDetector:
         # Two weak views alone cannot start a track. Require the same person at
         # a larger scale, and never add a nested view of an accepted detection.
         if pairs:
-            for box, score in self.zoom.boxes(image):
+            for box, score in self._zoom_boxes(image):
                 if any(iou(box, a) >= 0.50 and iou(box, b) >= 0.50 for a, b in pairs) and all(
                     distinct(box, other) for other, _ in accepted
                 ):
@@ -79,7 +90,7 @@ class ReviewedDetector:
         if not accepted:
             candidates = [(b, s) for b, s in refs if s >= self.threshold]
             if candidates:
-                enlarged = self.zoom.boxes(image)
+                enlarged = self._zoom_boxes(image)
                 for box, score in candidates:
                     if any(iou(box, other) >= 0.50 for other, _ in enlarged) and all(
                         distinct(box, other) for other, _ in accepted

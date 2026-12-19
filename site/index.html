@@ -44,7 +44,7 @@
       <div class="project-hero">
         <header>
           <h1>a-soul vision</h1>
-          <p>打开识别后，枝江成员名和衣名就显示在屏幕上的应援色边框里。</p>
+          <p>开启识别后，屏幕上的应援色边框会标出成员和衣款。1.0 版改进了近景识别，减少了把海报和背景认成成员的情况。</p>
           <table class="project-platforms">
             <thead><tr><th scope="col">操作系统</th><th scope="col">状态</th></tr></thead>
             <tbody>
@@ -62,21 +62,22 @@
         </figure>
       </div>
       <div class="project-guide">
-        <section><h2>安装</h2><p>下载对应操作系统的安装包。第一次使用需要联网下载推理依赖。</p></section>
-        <section><h2>使用</h2><p>选好显示器，勾选「开启识别」。最小化窗口后，识别仍会后台运行。</p></section>
+        <section><h2>安装</h2><p>Windows 建议下载 Full 版，首次识别需要联网。Lite 版需另配模型。Mac 版已包含模型和运行环境。</p></section>
+        <section><h2>使用</h2><p>选好显示器，点击「开启识别」。最小化窗口后，识别仍在后台运行。Mac 首次使用需允许录制屏幕。</p></section>
       </div>
     </article>
     <section id="dataset" class="intro" hidden>
       <h1>共 <strong id="image-total"></strong> 张图</h1>
       <p id="coverage"></p>
-      <p class="method">微调 YOLO26 检测人物，微调 DINOv3 识别成员和衣款，再人工校正并标注成员和衣名。</p>
+      <p class="method">用微调后的 YOLO26 检测人物，用 DINOv3 识别成员和衣款，再由人工核对标注。</p>
+      <p class="method">数据集暂不开源。如有使用需求，欢迎联系我。</p>
     </section>
     <div id="gallery" hidden>
-      <p class="gallery-hint">
-        <div>点击图片，浏览该服装出现过的录播列表。</div>
-        <div>分类原则：上半身换了算新衣服，下半身换了不算</div>
-        <div>欢迎对名字提出建议</div>
-      </p>
+      <div class="gallery-hint">
+        <div>点击衣款查看录播，点击标题或时间即可在新标签页跳到对应画面。</div>
+        <div>按上半身服装区分衣款，只换下装仍算同一款。</div>
+        <div>欢迎对衣款名称提出建议。</div>
+      </div>
     </div>
     <section id="videos" hidden>
       <a class="gallery-back" href="#gallery">
@@ -91,7 +92,7 @@
       </header>
       <ul class="video-grid" aria-label="相关录播"></ul>
       <p class="empty" hidden>暂未收录这款衣服的录播。</p>
-      <button id="more" type="button" hidden>加载更多</button>
+      <div id="pager" role="navigation" aria-label="录播分页" data-page-size="" hidden></div>
     </section>
     <p id="loading-error" role="alert" hidden>页面加载失败，请刷新重试。</p>
   </main>

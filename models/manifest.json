@@ -8,19 +8,19 @@
     "size": 37981337
   },
   "member-outfit-dinov3.onnx": {
-    "sha256": "a742efa40df80401ef78222106e87cf07f6b6589b4d4c074c0befe21dd051eff",
-    "size": 348111634
+    "sha256": "664f73ef96999166a0b12d58287819d2582fa487893bfad815343510408e948a",
+    "size": 349054026
   },
   "member-outfit-review.onnx": {
-    "sha256": "c9606bf0b878e38b892032ed5104942c7cffc5d5161509abb305db46ad43bea0",
-    "size": 1221613699
+    "sha256": "81691d65faddba53c37529cb5852d115786f592b0500d1ca865c4c680b618cd1",
+    "size": 1221613702
   },
   "member-outfit-visibility.onnx": {
-    "sha256": "9472caa4e316114ff2b84c27e79e77844d8810d00afaf39690ebbbc8c560abaf",
-    "size": 350894539
+    "sha256": "7231e2894aa8c8b4bc0d2772c12def292e226fc37e75759127e48a75ddc24885",
+    "size": 350894538
   },
   "review-policy.json": {
-    "sha256": "df5d168da19ac56411e1b710aa354f122c1dd621ac980fe9b30ca317f4528fa0",
-    "size": 11903
+    "sha256": "cdbf0e396f412089e8c6317ec81319a95a221729cd4b522cee3c40babedf5ad8",
+    "size": 10084
   }
 }

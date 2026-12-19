@@ -16,6 +16,8 @@ BATCH_SIZE = 4
 class Pipeline:
     """Production recognition stack. Disable the cascade for primary-only comparisons."""
 
+    has_adapter = False
+
     def __init__(self, *, cascade=True):
         self.outfits = load_outfits()
         primary = PersonDetector(size=640)
@@ -26,6 +28,7 @@ class Pipeline:
         self.side = int(meta["side"])
         self.threshold = float(meta["threshold"])
         self.gap_weight = float(meta["gap_weight"])
+        self.has_adapter = meta.get("outfit_adapter") == "ridge-v1"
         ids = set()
         for member, outfit in self.pairs:
             if member not in MEMBERS or self.outfits.get(outfit, {}).get("member") != member:
@@ -39,10 +42,37 @@ class Pipeline:
 
     def _scores(self, image, boxes):
         pixels = crops(image, boxes, self.side)
-        logits = self.joint.run(None, {"rgb": pixels})[0]
+        outputs = self.joint.run(None, {"rgb": pixels})
+        logits = outputs[0]
         if self.reviewer is not None:
-            return self.reviewer.review(image, boxes, pixels, logits, self.threshold, self.gap_weight)
-        return logits, np.full(len(boxes), self.threshold), np.full(len(boxes), self.gap_weight)
+            logits, thresholds, weights = self.reviewer.review(
+                image, boxes, pixels, logits, self.threshold, self.gap_weight
+            )
+        else:
+            thresholds = np.full(len(boxes), self.threshold)
+            weights = np.full(len(boxes), self.gap_weight)
+        if not self.has_adapter:
+            return logits, thresholds, weights
+
+        # Apply the veto after review so neither a fallback nor the tracker can
+        # revive a rejected object. The last column is the acceptance margin.
+        if len(outputs) != 2 or outputs[1].shape != (len(boxes), len(self.pairs) + 1):
+            raise ValueError("衣款补充模型输出维度错误")
+        adjustment = outputs[1]
+        thresholds = np.where(adjustment[:, -1] >= 0, thresholds, np.inf)
+        # The shipped model only rejects. Older adapters can also adjust
+        # class scores. Preserve accepted colour variants on a near tie.
+        residual = adjustment[:, :-1]
+        if np.any(residual):
+            adjusted = logits + residual
+            top = np.partition(adjusted, -2, axis=1)[:, -2:]
+            keep = (
+                (catalog_confidence(logits, weights) >= thresholds)
+                & (logits.argmax(1) != adjusted.argmax(1))
+                & (top[:, 1] - top[:, 0] < 0.3)
+            )
+            logits = np.where(keep[:, None], logits, adjusted)
+        return logits, thresholds, weights
 
     def classify(self, image, boxes, *, include_rank=False):
         """Classify each box in order, retaining rejected people with null labels.
@@ -73,7 +103,7 @@ class Pipeline:
                         outfit_score=float(scores[winner]),
                     )
                 # Rejected systematic confusions must not be revived by a stale track.
-                if include_rank and (
+                if include_rank and np.isfinite(threshold) and (
                     accepted
                     or self.reviewer is None
                     or not self.reviewer.specialist.ambiguous(scores[None])[0]

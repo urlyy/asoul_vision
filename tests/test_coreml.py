@@ -114,6 +114,14 @@ class CoreMLTests(unittest.TestCase):
         self.assertEqual(self.gpu.run.call_count, 2)
         self.cpu.run.assert_not_called()
 
+    def test_primary_preserves_rejection_output_for_each_crop(self):
+        model = detector.session(CLASSIFIERS[0])
+        crops = np.arange(3 * 2 * 2 * 3, dtype=np.uint8).reshape(3, 2, 2, 3)
+        self.gpu.run.side_effect = lambda _, batch: [batch["rgb"][:, 0, 0, :2], batch["rgb"][:, 1, 1]]
+        scores, adjustment = model.run(None, {"rgb": crops})
+        np.testing.assert_array_equal(scores, crops[:, 0, 0, :2])
+        np.testing.assert_array_equal(adjustment, crops[:, 1, 1])
+
     def test_classifier_preserves_metadata_and_crop_order_with_static_people_axis(self):
         model = detector.session(CLASSIFIERS[2])
         options = self.load.call_args.args[1]

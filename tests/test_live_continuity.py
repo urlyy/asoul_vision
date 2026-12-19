@@ -320,7 +320,8 @@ class CoreMLWorker(unittest.TestCase):
     def setUp(self):
         gpu = self.gpu = Mock()
         for model in (
-            gpu.detector.model, gpu.detector.check.model, gpu.joint, gpu.reviewer.net, gpu.reviewer.specialist.net
+            gpu.detector.model, gpu.detector.check.model, gpu.detector.zoom.model,
+            gpu.joint, gpu.reviewer.net, gpu.reviewer.specialist.net
         ):
             model.get_providers.return_value = [coreml.PROVIDER]
         gpu.detector.boxes.return_value = []
