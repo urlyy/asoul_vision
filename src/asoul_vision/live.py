@@ -10,14 +10,14 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 
 import cv2
 import numpy as np
 from PIL import Image
 
 from . import coreml
-from .adaptive import AdaptiveSession, device_summary, enable_adaptive
+from .adaptive import AdaptiveSession, available_commit_mib, device_summary, enable_adaptive
 from .assets import ROOT
 from .data import rgb
 from .pipeline import Pipeline
@@ -41,6 +41,25 @@ class Live:
         self.last_scene = None
         self.scene_generation = 0
         self.pending_people = []
+        self.waiting_for_memory = False
+
+    def suspend_capture(self):
+        free = available_commit_mib()
+        if isinstance(self.pipeline.joint, AdaptiveSession) and self.pipeline.joint.cuda:
+            # Only detectors can have idle CPU probes. They run on this thread.
+            det = self.pipeline.detector
+            for model in (det.model, det.check.model, det.zoom.model):
+                if isinstance(model, AdaptiveSession):
+                    model.trim(pressure=free < 3072)
+        # Avoid repeated pauses and resumes near the low-memory threshold.
+        suspend = free < (1536 if self.waiting_for_memory else 768)
+        if suspend != self.waiting_for_memory:
+            self.waiting_for_memory = suspend
+            state = "暂停" if suspend else "恢复"
+            print(f"系统可用提交额度 {free} MiB，{state}识别", file=sys.stderr, flush=True)
+            if suspend:
+                self.reset()
+        return suspend
 
     def reset(self):
         self.tracks.clear()
@@ -102,7 +121,10 @@ class Live:
         return keys, labels
 
     def update(self, image, *, timestamp=None):
-        scene = cv2.resize(image, (32, 18), interpolation=cv2.INTER_AREA).astype("int16")
+        # A scene cut only needs a coarse colour map. Avoid averaging all
+        # 8 million pixels of a 4K screen on every tracking update.
+        sample = cv2.resize(image, (128, 72), interpolation=cv2.INTER_LINEAR)
+        scene = cv2.resize(sample, (32, 18), interpolation=cv2.INTER_AREA).astype("int16")
         if self.last_scene is not None and np.abs(scene - self.last_scene).mean() > 38:
             self.reset()
         self.last_scene = scene
@@ -194,6 +216,8 @@ def worker(output):
                 else:
                     if live is None:
                         phase = "加载识别模型"
+                        if desktop and available_commit_mib() < 2048:
+                            raise MemoryError("加载模型前系统可用提交额度不足 2 GiB")
                         if not _worker_reply(output, {"status": "models"}, desktop):
                             return
                         if mac in ("auto", "gpu") and not _worker_reply(output, {"status": "coreml"}, desktop):
@@ -209,16 +233,27 @@ def worker(output):
                             if not _worker_reply(output, {"status": "cpu_fallback"}, desktop):
                                 return
                     phase = "采集屏幕"
-                    if desktop and last is None:
-                        if not _worker_reply(output, {"status": "capture"}, desktop):
-                            return
+                    bounds = None
                     if action == "overlay" and target:
                         bounds = tuple(map(int, target.split()))
                         if len(bounds) != 4 or bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
                             raise ValueError("显示器位置无效")
-                        last = monitor.grab(bounds)
-                    else:
-                        last = monitor.grab()
+                    if desktop and bounds and live.suspend_capture():
+                        if last is not None:
+                            last = None
+                            monitor.close()
+                        paused = dict(
+                            people=[], width=bounds[2] - bounds[0], height=bounds[3] - bounds[1],
+                            scene_generation=live.scene_generation, device="系统内存不足，等待恢复",
+                        )
+                        sleep(0.25)
+                        if not _worker_reply(output, paused, desktop):
+                            return
+                        continue
+                    if desktop and last is None:
+                        if not _worker_reply(output, {"status": "capture"}, desktop):
+                            return
+                    last = monitor.grab(bounds) if bounds else monitor.grab()
                     phase = "运行识别"
                     people = live.update(last)
                     h, w = last.shape[:2]
@@ -234,7 +269,9 @@ def worker(output):
                         result["image"] = _preview(last)
             except Exception as exc:
                 traceback.print_exc(file=sys.stderr)
-                if (
+                if desktop and isinstance(exc, MemoryError):
+                    result = {"error": f"{phase}失败。系统内存不足，请关闭其他占用较大的程序后重新开启识别。"}
+                elif (
                     not desktop
                     or action in ("pause", "screenshot")
                     or isinstance(exc, coreml.CoreMLError)
@@ -269,15 +306,25 @@ def load_worker_pipeline():
     try:
         pipeline = Pipeline()
         probe = ROOT / "probe.webp"
-        if mac and not probe.is_file():
+        if not probe.is_file():
             probe = ROOT / "desktop/probe.webp"
-        pipeline.predict(rgb(probe))
+        image = rgb(probe)
+        pipeline.predict(image)
+        cuda = not mac and pipeline.detector.model.get_providers()[0] == "CUDAExecutionProvider"
+        if cuda:
+            # First use of the separate 960 session can block tracking for
+            # over a second. Initialise both fallback paths before capture.
+            pipeline.detector.warmup_fallbacks(image)
         if os.environ.get("ZV_DEVICE", "auto") == "auto":
-            enable_adaptive(pipeline)
+            enable_adaptive(pipeline, cuda=cuda)
         return pipeline
+    except MemoryError:
+        raise
     except Exception:
         if os.environ.get("ZV_DEVICE") == "gpu":
             raise
+        if not mac and available_commit_mib() < 4096:
+            raise MemoryError("系统剩余提交额度不足以加载 CPU 备用模型")
         traceback.print_exc(file=sys.stderr)
         backend = "Core ML" if mac else "CUDA"
         print(f"{backend} 模型试跑失败，改用 CPU。", file=sys.stderr)

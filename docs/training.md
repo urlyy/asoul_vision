@@ -134,6 +134,22 @@ Copy-Item runs/detector-s/context/person-yolo26s.onnx runs/detectors/
 
 回放使用实际 `Live.update` 跟踪和衣款确认逻辑。每隔指定帧数更新一次，所有标注帧都会解码且只在标注时刻计分。`--lag` 模拟结果晚一个采样帧返回。去掉该参数测同步流程。它不包含桌面叠加显示，完整桌面体验仍需单独试用。
 
+## 导出 INT8 衣款模型
+
+魔搭分发的衣款模型已经量化，无需再次转换。训练和校准完成后，用含完整清单的 FP32 模型目录作为输入，输出到新目录。工具会保留检测器、分类头、拒识规则和阈值，更新复核配置中的摘要和整套清单。转换工具和桌面推理都使用 ONNX Runtime 1.26.0。
+
+~~~powershell
+uv run --no-project --python 3.12 --with onnx==1.23.2 --with onnxruntime==1.26.0 python tools/quantize_outfits.py --source "$run/models" --output runs/int8/models
+~~~
+
+先用相同的验证集和测试集对比原版，分别统计衣款错认、漏认和非目标误报。在同一段录播上比较峰值提交量、物理内存工作集和主线程帧耗时。量化后的权重体积不能直接代表进程节省的内存。
+
+退出桌面程序后，可只替换已构建的本地 Full 版。下面的操作会保留仓库 `models/` 目录中的原始模型。重新构建桌面包时会重新使用仓库中的模型。
+
+~~~powershell
+uv run --no-sync asoul promote --candidate runs/int8/models --models desktop/target/release/runtime/models --apply --backup runs/before-int8/models
+~~~
+
 ## 手动切换和回滚
 
 先关闭使用这些文件的程序。以下第一条命令只检查六份文件和清单。第二条显式备份、校验并替换，若替换中出错会尝试恢复原文件。最后一条仅在需要回滚时单独运行。备份目录必须是尚不存在的新目录。

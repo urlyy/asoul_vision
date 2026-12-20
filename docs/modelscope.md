@@ -4,7 +4,7 @@ Full 版已内置模型。第一次使用 Lite 版时，请把与程序版本匹
 
 ## Lite 用户
 
-1. 在 [v1.0.0 模型目录](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0)下载 1.0.0 版的运行文件，共约 1.97 GB。其他版本请在[文件列表](https://www.modelscope.cn/models/urlyydesu/asoul_vision/files)中选择与应用版本一致的目录。
+1. 请先安装[新版 Lite](https://github.com/urlyy/asoul_vision/releases/tag/v1.0.0)，再从 [v1.0.0 模型目录](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0)下载六个运行文件，共约 613 MB。本次沿用版本号，旧版 Lite 的清单无法校验新版 INT8 权重。
 2. 下载下列六个文件，直接放入 `models/`。保留文件名，不要嵌套版本目录。无需替换 `runtime/` 内的文件。
 
    ```text

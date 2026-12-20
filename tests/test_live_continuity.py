@@ -265,6 +265,43 @@ class WorkerReplies(unittest.TestCase):
             ],
         )
 
+    def test_critical_memory_suspends_capture_until_recovered(self):
+        out = StringIO()
+        with (
+            patch.dict(os.environ, ZV_DESKTOP="1", ZV_DEVICE="cpu"),
+            patch("asoul_vision.live.ctypes"),
+            patch("asoul_vision.live.sys.stdin", StringIO("overlay 0 0 20 10\n" * 4)),
+            patch("asoul_vision.live.MonitorCapture") as monitor,
+            patch("asoul_vision.live.load_worker_pipeline") as load,
+            patch("asoul_vision.live.inference_device_name", return_value=None),
+            patch("asoul_vision.live.available_commit_mib", side_effect=[8192, 2048, 500, 1024, 1600]),
+            patch("asoul_vision.live.sleep"),
+        ):
+            monitor.return_value.grab.return_value = np.zeros((10, 20, 3), np.uint8)
+            load.return_value.joint.get_providers.return_value = ["CPUExecutionProvider"]
+            load.return_value.detector = Detector()
+            worker(out)
+        frames = [item for item in map(json.loads, out.getvalue().splitlines()) if "people" in item]
+        self.assertEqual([item["device"] for item in frames], ["CPU", "系统内存不足，等待恢复",
+                                                              "系统内存不足，等待恢复", "CPU"])
+        self.assertEqual([item["scene_generation"] for item in frames], [0, 1, 1, 1])
+        self.assertEqual(monitor.return_value.grab.call_count, 2)
+        load.assert_called_once()
+
+    def test_memory_error_never_reloads_cpu_and_gives_actionable_error(self):
+        out = StringIO()
+        with (
+            patch.dict(os.environ, ZV_DESKTOP="1", ZV_DEVICE="auto", ZV_WORKER_CUDA_PROBE="1"),
+            patch("asoul_vision.live.ctypes"),
+            patch("asoul_vision.live.sys.stdin", StringIO("overlay 0 0 20 10\n")),
+            patch("asoul_vision.live.sys.stderr", StringIO()),
+            patch("asoul_vision.live.available_commit_mib", return_value=8192),
+            patch("asoul_vision.live.Pipeline", side_effect=MemoryError()) as load,
+        ):
+            worker(out)
+        load.assert_called_once()
+        self.assertIn("系统内存不足", json.loads(out.getvalue().splitlines()[-1])["error"])
+
     def test_desktop_worker_keeps_screen_permission_instructions(self):
         out = StringIO()
         message = "请在系统设置中允许屏幕录制。"
@@ -281,6 +318,25 @@ class WorkerReplies(unittest.TestCase):
             worker(out)
         self.assertEqual(json.loads(out.getvalue().splitlines()[-1]), {"error": message})
         monitor.return_value.close.assert_called_once_with()
+
+    def test_cuda_prepares_secondary_detectors_before_adaptive_routing(self):
+        with (
+            patch.dict(os.environ, ZV_DEVICE="auto", ZV_WORKER_CUDA_PROBE="1"),
+            patch.object(coreml, "mode", return_value="cpu"),
+            patch("asoul_vision.live.rgb") as sample,
+            patch("asoul_vision.live.Pipeline") as constructor,
+            patch("asoul_vision.live.enable_adaptive") as adaptive,
+        ):
+            pipeline = constructor.return_value
+            pipeline.detector.model.get_providers.return_value = ["CUDAExecutionProvider"]
+            def route(p, *, cuda):
+                self.assertTrue(cuda)
+                p.detector.warmup_fallbacks.assert_called_once_with(sample.return_value)
+
+            adaptive.side_effect = route
+            self.assertIs(load_worker_pipeline(), pipeline)
+            pipeline.predict.assert_called_once_with(sample.return_value)
+            adaptive.assert_called_once_with(pipeline, cuda=True)
 
     def test_cuda_probe_falls_back_only_in_auto_mode(self):
         for device in ("auto", "gpu"):

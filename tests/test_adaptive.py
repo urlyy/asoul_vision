@@ -4,6 +4,7 @@ from concurrent.futures import Future
 from unittest.mock import Mock, patch
 
 from asoul_vision.adaptive import AdaptiveSession, device_summary, enable_adaptive
+from asoul_vision.assets import CLASSIFIERS, DETECTORS
 from asoul_vision.detector import session
 
 
@@ -75,3 +76,64 @@ class AdaptiveTests(unittest.TestCase):
             for _ in range(3):
                 r._record(.01, .003)
         self.assertEqual(device_summary(p), "检测模型(部分CPU/部分GPU) · 分类模型(GPU)")
+
+    def test_cuda_never_preloads_cpu_or_probes_classifiers(self):
+        p = Mock()
+        with patch("asoul_vision.adaptive.session") as load:
+            enable_adaptive(p, cuda=True)
+            self.addCleanup(p.probe_pool.shutdown)
+            for route in (p.detector.primary.model, p.detector.check.model, p.detector.zoom.model,
+                          p.joint, p.reviewer.net, p.reviewer.specialist.net):
+                for _ in range(5):
+                    self.assertFalse(route._should_probe(.2 if route.name in CLASSIFIERS else .005))
+                self.assertIs(route.active, route.gpu)
+            load.assert_not_called()
+
+    def test_cuda_only_probes_slow_detectors_with_headroom(self):
+        r = AdaptiveSession(DETECTORS[0], model("CUDA"), Mock(), cuda=True)
+        with patch("asoul_vision.adaptive.available_commit_mib", return_value=5000) as free:
+            self.assertEqual([r._should_probe(.02) for _ in range(3)], [False, False, True])
+            free.return_value = 3000
+            self.assertFalse(r._should_probe(.02))
+            r.cpu = model("CPU")
+            pending = r.pending = Future()
+            pending.set_running_or_notify_cancel()
+            r.trim(pressure=True)
+            self.assertIsNotNone(r.cpu)
+            pending.set_result((.02, .01))
+            r.trim(pressure=True)
+            self.assertIsNone(r.cpu)
+            self.assertIsNone(r.pending)
+            r.active = r.cpu = model("CPU")
+            r.trim(pressure=True)
+            self.assertIs(r.cpu, r.active)
+
+    def test_idle_cpu_release_is_deferred_to_probe_thread(self):
+        r = AdaptiveSession(DETECTORS[0], model("CUDA"), Mock(), cuda=True)
+        r.cpu = model("CPU")
+        r.last_probe = 10
+        with patch("asoul_vision.adaptive.monotonic", return_value=39) as now:
+            r.trim(pressure=False)
+            self.assertIsNotNone(r.cpu)
+            now.return_value = 40
+            r.trim(pressure=False)
+            self.assertIsNone(r.cpu)
+            r.pool.submit.assert_called_once()
+            r.pool.submit.call_args.args[0]()
+
+    def test_cuda_failure_only_loads_affected_cpu_model_when_safe(self):
+        r = AdaptiveSession(CLASSIFIERS[1], model("CUDA"), Mock(), cuda=True)
+        with patch("asoul_vision.adaptive.available_commit_mib", return_value=1024) as free, \
+                patch("asoul_vision.adaptive.session", return_value=model("CPU")) as load:
+            r.gpu.run.side_effect = RuntimeError("unavailable")
+            with self.assertRaises(MemoryError):
+                r.run(None, {})
+            free.return_value = 5000
+            r.gpu.run.side_effect = MemoryError()
+            with self.assertRaises(MemoryError):
+                r.run(None, {})
+            load.assert_not_called()
+            r.gpu.run.side_effect = RuntimeError("unavailable")
+            r.run(None, {})
+            self.assertIs(r.active, load.return_value)
+            load.assert_called_once_with(r.name, use_gpu=False)

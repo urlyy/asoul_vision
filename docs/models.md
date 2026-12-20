@@ -4,6 +4,8 @@
 
 [运行清单](../models/manifest.json)记录了下列六个文件的 SHA-256 和字节数。切换模型时，使用 [训练与验收](training.md) 中的 `promote` 命令整体更换。`uv run asoul models verify` 会核对各文件和三路分类模型与策略之间的对应关系。
 
+三路衣款模型将 DINOv3 的 288 个投影矩阵按每组 32 个权重做 INT8 量化。YOLO26 检测器、分类头和拒识阈值保持不变。自行集成时请使用 ONNX Runtime 1.26.0，推理环境需支持 `com.microsoft::MatMulNBits` 的 8 位权重。Mac 和 Windows 使用同一套文件，Core ML 未接管的算子由 CPU 执行。
+
 | 文件 | 用处 |
 | --- | --- |
 | `person-yolo26n.onnx` | 人物主检测，长边 640；补检时复用同一权重以 960 运行 |

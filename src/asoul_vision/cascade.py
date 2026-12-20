@@ -60,6 +60,11 @@ class ReviewedDetector:
             self.zoom.model = model
         return self.zoom.boxes(image)
 
+    def warmup_fallbacks(self, image):
+        """Prepare both optional detector paths before desktop capture starts."""
+        self.check.boxes(image)
+        self._zoom_boxes(image)
+
     def boxes_with_weak(self, image):
         proposals = self.primary.boxes(image)
         accepted = [(b, s) for b, s in proposals if s >= self.threshold]

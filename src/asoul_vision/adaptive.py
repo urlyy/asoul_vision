@@ -1,4 +1,5 @@
 """Per-model device selection for the desktop worker."""
+import ctypes
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
@@ -7,17 +8,39 @@ from .assets import CLASSIFIERS, DETECTORS
 from .detector import session
 
 
+class _MemoryStatus(ctypes.Structure):
+    _fields_ = [
+        ("length", ctypes.c_uint32), ("load", ctypes.c_uint32),
+        ("total_ram", ctypes.c_uint64), ("free_ram", ctypes.c_uint64),
+        ("total_commit", ctypes.c_uint64), ("free_commit", ctypes.c_uint64),
+        ("total_virtual", ctypes.c_uint64), ("free_virtual", ctypes.c_uint64),
+        ("extended", ctypes.c_uint64),
+    ]
+
+
+def available_commit_mib():
+    """Windows can refuse allocations even with free physical memory."""
+    if sys.platform == "win32":
+        status = _MemoryStatus(ctypes.sizeof(_MemoryStatus))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return status.free_commit // (1024 * 1024)
+    return float("inf")
+
+
 class AdaptiveSession:
     """One caller per model. Only the inactive session runs in the probe pool."""
 
-    def __init__(self, name, gpu, pool):
+    def __init__(self, name, gpu, pool, *, cuda=False):
         self.name = name
+        self.cuda = cuda
+        self.slow_runs = 0
         self.gpu = gpu
         self.cpu = None
         self.active = gpu
         self.pool = pool
         self.pending = None
         self.next_probe = 0.0
+        self.last_probe = 0.0
         self.wins = 0
 
     def get_providers(self):
@@ -33,6 +56,37 @@ class AdaptiveSession:
         start = monotonic()
         other.run(outputs, inputs)
         return elapsed, monotonic() - start
+
+    def trim(self, *, pressure):
+        if self.pending is None and (self.cpu is None or self.cpu is self.active):
+            return
+        if not pressure and monotonic() - self.last_probe < 30:
+            return
+        # A running comparison may still be constructing or using the CPU session.
+        if self.pending is not None and not (self.pending.cancel() or self.pending.done()):
+            return
+        self.pending = None
+        if self.active is self.gpu and self.cpu is not None:
+            # Drop the last reference (and destroy the ORT session) off the capture thread.
+            retired = [self.cpu]
+            self.cpu = None
+            self.pool.submit(retired.clear)
+        self.slow_runs = self.wins = 0
+        self.next_probe = monotonic() + 30
+
+    def _should_probe(self, elapsed):
+        if not self.cuda:
+            return True
+        # The three large classifiers run asynchronously. Keep a CPU copy
+        # only on actual CUDA failure. Probe small detectors only if they
+        # repeatedly consume more than half a 30 Hz frame budget.
+        if self.name in CLASSIFIERS:
+            return False
+        if self.active is self.gpu:
+            self.slow_runs = self.slow_runs + 1 if elapsed > 1 / 60 else 0
+            if self.slow_runs < 3:
+                return False
+        return available_commit_mib() >= 4096
 
     def _record(self, elapsed, alternate):
         # Ignore timer noise and isolated stalls, especially after a shape change.
@@ -57,11 +111,15 @@ class AdaptiveSession:
         start = monotonic()
         try:
             result = self.active.run(outputs, inputs)
+        except MemoryError:
+            raise
         except Exception as exc:
             # Do not race a pending probe when failing over.
             if self.pending is not None:
                 self.pending.cancel() or self.pending.exception()
                 self.pending = None
+            if self.cuda and self.active is self.gpu and self.cpu is None and available_commit_mib() < 4096:
+                raise MemoryError("系统剩余提交额度不足以加载 CPU 备用模型") from exc
             other = self._cpu() if self.active is self.gpu else self.gpu
             result = other.run(outputs, inputs)
             self.active = other
@@ -70,19 +128,21 @@ class AdaptiveSession:
             print(f"{self.name} 推理失败，改用 {self.get_providers()[0]}：{exc}", file=sys.stderr)
             return result
 
-        if self.pending is None and start >= self.next_probe:
+        elapsed = monotonic() - start
+        if self.pending is None and start >= self.next_probe and self._should_probe(elapsed):
             # Inputs are newly allocated by the detector and classifier for each call.
-            self.pending = self.pool.submit(self._compare, self.active, monotonic() - start, outputs, inputs)
+            self.last_probe = start
+            self.pending = self.pool.submit(self._compare, self.active, elapsed, outputs, inputs)
         return result
 
 
-def enable_adaptive(pipeline):
+def enable_adaptive(pipeline, *, cuda=False):
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="device-probe")
     pipeline.probe_pool = pool
     det = pipeline.detector
 
-    def route(model):
-        return AdaptiveSession(DETECTORS[0], model, pool)
+    def route(model, name=DETECTORS[0]):
+        return AdaptiveSession(name, model, pool, cuda=cuda)
 
     shared = det.zoom.model is det.model
     det.model = det.primary.model = route(det.model)
@@ -91,11 +151,11 @@ def enable_adaptive(pipeline):
         det.zoom.model = det.model
     elif det.zoom.model is not None:
         det.zoom.model = route(det.zoom.model)
-    det.check.model = AdaptiveSession(DETECTORS[1], det.check.model, pool)
-    pipeline.joint = AdaptiveSession(CLASSIFIERS[0], pipeline.joint, pool)
+    det.check.model = route(det.check.model, DETECTORS[1])
+    pipeline.joint = route(pipeline.joint, CLASSIFIERS[0])
     review = pipeline.reviewer
-    review.net = AdaptiveSession(CLASSIFIERS[1], review.net, pool)
-    review.specialist.net = AdaptiveSession(CLASSIFIERS[2], review.specialist.net, pool)
+    review.net = route(review.net, CLASSIFIERS[1])
+    review.specialist.net = route(review.specialist.net, CLASSIFIERS[2])
 
 
 def device_summary(pipeline):

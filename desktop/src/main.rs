@@ -566,7 +566,9 @@ fn capture(app: AppHandle, controls: Receiver<RecognitionRequest>, requested: Ar
             if stopped.is_none() && next != requested.load(Ordering::SeqCst) {
                 continue;
             }
-            if stopped.is_some() || device != next_device {
+            // Only switching displays needs a warm worker. Closing recognition
+            // should release the process, including CUDA and ONNX allocations.
+            if stopped.is_some() || display.is_none() || device != next_device {
                 worker = None;
             } else if let Some(sidecar) = &mut worker {
                 if sidecar.request("pause", |_| {}).is_err() {

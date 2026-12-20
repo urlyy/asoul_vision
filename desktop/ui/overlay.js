@@ -51,12 +51,33 @@ let lastReceived = 0;
 let lastPaint = 0;
 let animation = null;
 
+// When both edges travel together, follow the person. A sleeve or a hand
+// can move just one edge by hundreds of pixels without moving the torso.
+function followBox(box, target, elapsed, scale) {
+  const dt = Math.min(elapsed, 34);
+  const resize = 1 - Math.exp(-dt / 105);
+  const result = box.slice();
+  for (let axis = 0; axis < 2; axis++) {
+    const near = target[axis] - box[axis];
+    const far = target[axis + 2] - box[axis + 2];
+    const shift = near * far > 0 ? Math.sign(near) * Math.min(Math.abs(near), Math.abs(far)) : 0;
+    const travel = Math.abs(shift) >= 6 * scale ? shift : shift * (1 - Math.exp(-dt / 32));
+    for (const i of [axis, axis + 2]) {
+      const edge = box[i] + travel + (target[i] - box[i] - shift) * resize;
+      result[i] = Math.abs(target[i] - edge) < 0.5 ? target[i] : edge;
+    }
+  }
+  return result;
+}
+
+const missingMs = 120;
+
 function nearbyTrack(person, now) {
   const [x, y, right, bottom] = person.box;
   const matches = [];
   for (const [id, track] of tracks) {
     if (track.person.member !== person.member ||
-        now - (track.missingAt ?? now) >= 230) continue;
+        now - (track.missingAt ?? now) >= missingMs) continue;
     const [a, b, r, s] = track.person.box;
     const intersection = Math.max(0, Math.min(right, r) - Math.max(x, a)) *
                          Math.max(0, Math.min(bottom, s) - Math.max(y, b));
@@ -69,29 +90,25 @@ function nearbyTrack(person, now) {
 }
 
 function paint(now) {
-  const blend = 1 - Math.exp(-Math.max(0, now - lastPaint) / 70);
+  const elapsedMs = Math.max(0, now - lastPaint);
   lastPaint = now;
   let moving = false;
   const people = [];
+  const scale = window.devicePixelRatio || 1;
   for (const [id, track] of tracks) {
     const { person } = track;
     if (track.missingAt !== undefined) {
       const elapsed = now - track.missingAt;
-      if (elapsed >= 230) {
+      if (elapsed >= missingMs) {
         tracks.delete(id);
         continue;
       }
       moving = true;
-      people.push({ ...person, box: track.box, opacity: Math.min(1, (230 - elapsed) / 80) });
+      people.push({ ...person, box: track.box, opacity: Math.min(1, (missingMs - elapsed) / 60) });
       continue;
     }
-    track.box = track.box.map((edge, index) => {
-      const target = person.box[index];
-      const gap = target - edge;
-      if (Math.abs(gap) <= 0.5) return target;
-      moving = true;
-      return edge + gap * blend;
-    });
+    track.box = followBox(track.box, person.box, elapsedMs, scale);
+    moving ||= track.box.some((edge, i) => edge !== person.box[i]);
     people.push({ ...person, box: track.box, opacity: 1 });
   }
   render({ ...latestFrame, people });
@@ -133,7 +150,6 @@ await window.__TAURI__.event.listen('recognition-frame', ({ payload }) => {
   tracks = next;
   pending = waiting;
   if (animation === null) {
-    lastPaint = now;
     animation = requestAnimationFrame(paint);
   }
 });

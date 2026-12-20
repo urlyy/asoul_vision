@@ -57,11 +57,11 @@ annotation = [
     { name = "pypinyin", specifier = ">=0.55" },
     { name = "pyside6-essentials", specifier = ">=6.8,<7" },
 ]
-cpu = [{ name = "onnxruntime", specifier = ">=1.21,<1.27" }]
+cpu = [{ name = "onnxruntime", specifier = ">=1.26,<1.27" }]
 gpu = [
     { name = "nvidia-cublas-cu12", specifier = "<12.9.3" },
     { name = "nvidia-curand-cu12", specifier = "<10.3.10" },
-    { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], specifier = ">=1.21,<1.27" },
+    { name = "onnxruntime-gpu", extras = ["cuda", "cudnn"], specifier = ">=1.26,<1.27" },
 ]
 windows = [{ name = "onnxruntime-directml", marker = "sys_platform == 'win32'", specifier = ">=1.21,<1.26" }]
 
