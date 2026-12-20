@@ -8,14 +8,10 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from asoul_vision.assets import digest
 from asoul_vision.data import rgb, training_records
 
 SIZE = 640
-
-
-def digest(path):
-    with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 class Examples:
@@ -24,7 +20,7 @@ class Examples:
         self.plan = json.loads(Path(selection or self.root / "splits/selection.json").read_text("utf8"))
         if digest(self.root / "annotations.jsonl") != self.plan["annotations_sha256"]:
             raise ValueError("annotations.jsonl does not match the supplied review manifest")
-        # The partition lives in Git and its checkout can use LF or CRLF.
+        # Allow older snapshots copied between LF and CRLF environments.
         partition = (self.root / "training-partition.json").read_bytes().replace(b"\r\n", b"\n")
         line_endings = (partition, partition.replace(b"\n", b"\r\n"))
         if not any(hashlib.sha256(text).hexdigest() == self.plan["partition_sha256"] for text in line_endings):

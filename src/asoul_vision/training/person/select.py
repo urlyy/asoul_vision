@@ -5,11 +5,12 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from asoul_vision.assets import digest, write_json
 from asoul_vision.detector import PersonDetector
 
 from ..paths import parse_selection
-from .evaluate import evaluate, selection_score, write_json
-from .samples import Examples, digest
+from .evaluate import evaluate, selection_score
+from .samples import Examples
 
 
 def main():

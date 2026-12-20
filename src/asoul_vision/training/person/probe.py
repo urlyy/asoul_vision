@@ -4,12 +4,12 @@ import argparse
 import json
 from pathlib import Path
 
+from asoul_vision.assets import digest, write_json
 from asoul_vision.data import rgb
 from asoul_vision.detector import PersonDetector
 from asoul_vision.tracking import iou
 
-from .evaluate import area, intersection, write_json
-from .samples import digest
+from .evaluate import area, intersection
 
 
 def main():

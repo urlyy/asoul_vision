@@ -54,6 +54,15 @@ def source_key(path: str) -> str:
     return path.partition("#p")[0] if path.startswith("@frames/") else path
 
 
+def source_name(path: str, notes: str = "") -> str:
+    """Original image filename for display; managed copies keep it in the notes."""
+    key = source_key(path)
+    if key.startswith("@frames/"):
+        original = (notes or "").split("\n", 1)[0].strip().removeprefix("录播原图 ")
+        return (original or key).replace("\\", "/").rsplit("/", 1)[-1]
+    return key.replace("\\", "/").rsplit("/", 1)[-1]
+
+
 def default_roi(box: Box) -> Box:
     """Propose an upper-body reference in sheet coordinates."""
     x, y, right, bottom = box

@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from asoul_vision.annotation import migrate_legacy, prelabel
-from asoul_vision.annotation.dataset import Store, View, default_roi, png_bytes, source_key
+from asoul_vision.annotation.dataset import Store, View, default_roi, png_bytes, source_key, source_name
 from asoul_vision.annotation.imports import image_paths, import_image
 from asoul_vision.assets import digest
 
@@ -53,6 +53,10 @@ class ReviewTests(ReviewFixture):
     def test_import_delete_and_reimport(self):
         self.assertEqual(list(image_paths([self.source.parent.parent])), [self.source])
         self.assertIn(self.source.name, self.sheet.notes)
+        self.assertEqual(source_name(self.sheet.path, self.sheet.notes), self.source.name)
+        self.assertEqual(source_name("@frames/abc.png#p1/#person/id", ""), "abc.png")
+        self.assertEqual(source_name("旧目录/设定图.png"), "设定图.png")
+        self.assertEqual(source_name("@frames/abc.png", "D:\\原图\\BV123.png\n预标复查"), "BV123.png")
         self.assertFalse(self.sheet.views)
         managed = self.store.resolve_source(self.sheet.path)
         self.assertEqual(managed.read_bytes(), self.source.read_bytes())
@@ -241,6 +245,11 @@ class WindowTests(ReviewFixture):
         self.assertTrue((self.dataset / "annotations.jsonl").exists())
         gallery = ApprovedOutfitsDialog(store, window)
         self.assertEqual(gallery.images.count(), 2)
+        self.assertEqual([gallery.images.item(i).text() for i in range(2)],
+                         [self.source.name, self.source.name])
+        tooltips = [gallery.images.item(i).toolTip() for i in range(2)]
+        self.assertEqual({tip.splitlines()[0] for tip in tooltips}, {"贝拉 · 团服", "嘉然 · 团服"})
+        self.assertTrue(all(self.source.name in tip.splitlines()[1] for tip in tooltips))
         gallery.images.setCurrentRow(0)
         gallery.push_back()
         self.assertEqual(gallery.images.count(), 0)

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from ..catalog import MEMBERS
 from .catalog_gui import ThumbnailLoader, thumbnail_icon
-from .dataset import source_key
+from .dataset import source_key, source_name
 
 
 class ApprovedOutfitsDialog(QDialog):
@@ -113,9 +113,10 @@ class ApprovedOutfitsDialog(QDialog):
         start = self.page * self.PAGE_SIZE
         jobs = []
         for index, row in enumerate(self.filtered[start:start + self.PAGE_SIZE]):
-            title = f"{MEMBERS.get(row['member'], '')} · {self.store.catalog.name(row['outfit_id'])}"
+            title = source_name(row["path"], row["notes"])
+            outfit = f"{MEMBERS.get(row['member'], '')} · {self.store.catalog.name(row['outfit_id'])}"
             item = QListWidgetItem(title)
-            item.setToolTip(f"{row['notes'].splitlines()[0] if row['notes'] else source_key(row['path'])}\\n"
+            item.setToolTip(f"{outfit}\n{row['notes'].splitlines()[0] if row['notes'] else source_key(row['path'])}\n"
                             f"记录 {row['id']} · 区域 {row['seq'] + 1}")
             self.images.addItem(item)
             jobs.append((index, (row["id"], row["rev"], row["seq"])))

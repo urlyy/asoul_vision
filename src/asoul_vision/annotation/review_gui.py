@@ -21,7 +21,7 @@ from ..catalog import MEMBERS
 from .approved_gui import ApprovedOutfitsDialog
 from .canvas import SheetCanvas
 from .catalog_gui import CatalogDialog, clothing_icon
-from .dataset import Store, View, default_roi, source_key
+from .dataset import Store, View, default_roi, source_key, source_name
 from .imports import image_paths, import_image
 from .prelabel import suggest_frame
 
@@ -235,8 +235,7 @@ class ReviewWindow(QMainWindow):
                 approved = self.group_approved(rows)
                 if approved != bool(self.filter.currentIndex()):
                     continue
-                title = rows[0]["notes"].split("\n", 1)[0] if key.startswith("@frames/") else key
-                title = title.removeprefix("录播原图 ").replace("\\", "/").rsplit("/", 1)[-1] if key.startswith("@frames/") else title
+                title = source_name(key, rows[0]["notes"]) if key.startswith("@frames/") else key
                 item = QListWidgetItem(title)
                 if not approved:
                     _mark_for_review(item, rows)

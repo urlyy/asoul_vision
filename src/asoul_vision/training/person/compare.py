@@ -7,9 +7,11 @@ from pathlib import Path
 
 import numpy as np
 
+from asoul_vision.assets import digest, write_json
+
 from ..paths import parse_selection
-from .evaluate import area, intersection, score, write_json
-from .samples import Examples, digest
+from .evaluate import CAMERAS, area, intersection, score
+from .samples import Examples
 
 
 def paired_counts(baseline, candidate, members):
@@ -69,10 +71,10 @@ def compare(examples, baseline, candidate, split):
         if set(b_row) != set(c_row):
             raise ValueError(f"Prediction files contain different camera views for {rid}")
         result = {}
-        for view in ("full", "half", "reviewed_pose", "sideways"):
+        for view in ("full", *CAMERAS, "reviewed_pose", "sideways"):
             if view not in b_row:
                 continue
-            if view == "half":
+            if view in CAMERAS:
                 if (
                     b_row[view]["camera"] != c_row[view]["camera"]
                     or b_row[view]["truth"] != c_row[view]["truth"]
@@ -80,7 +82,7 @@ def compare(examples, baseline, candidate, split):
                     raise ValueError(f"Different virtual camera for {rid}")
                 truth = b_row[view]["truth"]
                 first, second = b_row[view]["detections"], c_row[view]["detections"]
-                key = "half_camera"
+                key = "half_camera" if view == "half" else view
             elif view == "sideways":
                 if b_row["truth"] != c_row["truth"]:
                     raise ValueError(f"Different sideways person for {rid}")
@@ -106,7 +108,7 @@ def compare(examples, baseline, candidate, split):
             stats, memberships = [], []
             for index, predictions in enumerate((first, second)):
                 counts = Counter()
-                members = score(counts, [box for box in predictions if box[1] >= 0.5], truth)
+                members = score(counts, predictions, truth)
                 memberships.append(members)
                 stats.append(
                     dict(

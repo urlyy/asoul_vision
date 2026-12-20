@@ -1,18 +1,14 @@
 """Rehearsal and gated detector checks, without needing weights or a GPU."""
 
 import unittest
-from collections import Counter, defaultdict
 from unittest.mock import Mock
 
 import numpy as np
 
+from asoul_vision.cascade import ReviewedDetector
+from asoul_vision.training.person.compare import compare
 from asoul_vision.training.person.crowds import crowd_order, crowd_scene
-from asoul_vision.training.person.evaluate_crowds import (
-    count_frame,
-    predict,
-    recover,
-    verified,
-)
+from asoul_vision.training.person.evaluate import evaluate, summarize
 
 
 class CrowdTrainingTests(unittest.TestCase):
@@ -43,57 +39,49 @@ class CrowdTrainingTests(unittest.TestCase):
 
 
 class CrowdEvaluationTests(unittest.TestCase):
-    def test_secondary_confirmation_never_replaces_primary_box(self):
-        box = (0, 0, 30, 60)
-        confirmation = [((3, 3, 33, 63), 0.5)]
-        self.assertEqual(verified([(box, 0.2)], confirmation), [(box, 0.2)])
-        self.assertEqual(verified([(box, 0.19)], confirmation), [])
-        self.assertEqual(verified([(box, 0.2)], [(box, 0.49)]), [])
+    def test_cascade_results_are_scored_without_a_second_threshold(self):
+        box = (0, 0, 30, 90)
+        row = dict(id="sample", width=100, height=100, people=[dict(box=box)])
+        data = Mock(rows={"sample": row}, plan={"test_pose_frames": [], "test_camera_closeups": []})
+        data.full_frames.return_value = [row]
+        data.scene.return_value = (None, np.asarray([box]))
+        primary, confirm = Mock(threshold=0.5), Mock()
+        primary.model.get_providers.return_value = ["CPUExecutionProvider"]
+        primary.boxes.return_value = [(box, 0.23)]
+        confirm.boxes.return_value = [(box, 0.8)]
+        records = {}
+        metrics = evaluate(ReviewedDetector(primary, confirm), data, "test", predictions=records)
+        self.assertEqual(metrics["full"]["found"], 1)
+        self.assertEqual(records["sample"]["full"], [(box, 0.23)])
+        slices, _ = compare(data, {"sample": {"full": []}}, records, "test")
+        self.assertEqual(slices["full"]["candidate_only"], 1)
 
-    def test_extra_views_can_only_append_distinct_boxes(self):
-        original = [((0, 0, 100, 200), 0.95)]
-        new = ((120, 0, 170, 70), 0.5)
-        self.assertEqual(
-            recover(original, [((35, 60, 61, 90), 0.91), ((8, 1, 104, 200), 0.87), new, new]),
-            original + [new],
-        )
-        self.assertEqual(len(original), 1)
-
-    def test_avoid_extra_pass_on_empty_or_settled_frames(self):
-        primary, secondary, enlarged = Mock(), Mock(), Mock()
-        box = (0, 0, 100, 100)
-        primary.boxes.side_effect = [[(box, 0.5)], []]
-        for expected in ([(box, 0.5)], []):
-            results, checked, revisit = predict(None, primary, secondary, enlarged, None)
-            self.assertFalse(checked)
-            self.assertFalse(revisit)
-            self.assertEqual(results["enlarged"], expected)
-        secondary.boxes.assert_not_called()
-        enlarged.boxes.assert_not_called()
-
-    def test_recovery_requires_three_views_of_same_person(self):
-        primary, secondary, enlarged = Mock(), Mock(), Mock()
-        anchor = (0, 0, 100, 100)
-        other = (300, 0, 400, 100)
-        primary.boxes.return_value = [(anchor, 0.2)]
-        secondary.boxes.side_effect = [[(other, 0.3)], [(anchor, 0.2)]]
-        enlarged.boxes.return_value = [(other, 0.81), (anchor, 0.78)]
-        for expected in ([], [(anchor, 0.78)]):
-            results, checked, revisit = predict(None, primary, secondary, enlarged, None)
-            self.assertTrue(checked)
-            self.assertEqual(revisit, bool(expected))
-            self.assertEqual(results["verified"], [])
-            self.assertEqual(results["enlarged"], expected)
-        enlarged.boxes.assert_called_once()
+    def test_extra_crops_have_separate_totals(self):
+        box = (5, 5, 45, 155)
+        row = dict(id="abcdef", width=200, height=200, people=[dict(box=box)])
+        data = Mock(rows={"abcdef": row}, plan={"test_pose_frames": [], "test_camera_closeups": []})
+        data.full_frames.return_value = [row]
+        data.scene.return_value = (None, np.asarray([box]))
+        detector = Mock()
+        detector.boxes.return_value = [(box, 0.9)]
+        records = {}
+        metrics = evaluate(detector, data, "test", predictions=records, extra_scenes=True)
+        slices, _ = compare(data, records, records, "test")
+        for key in ("full", "half_camera", "upper22", "upper32"):
+            self.assertEqual(metrics[key]["truth"], 1)
+            self.assertEqual(slices[key]["both"], 1)
 
     def test_small_group_recall_and_duplicate_count_are_separate(self):
-        totals = defaultdict(Counter)
         row = {
             "height": 100,
             "people": [{"box": (0, 0, 30, 50)}, {"box": (40, 0, 60, 80)}, {"box": (70, 0, 90, 20)}],
         }
-        count_frame(totals, row, {"run": [((0, 0, 30, 50), 0.99), ((0, 0, 20, 40), 0.75)]})
-        self.assertEqual(totals["run"]["small_group_truth"], 2)
-        self.assertEqual(totals["run"]["small_group_found"], 1)
-        self.assertEqual(totals["run"]["duplicates"], 1)
-        self.assertEqual(totals["run"]["unmatched"], 1)
+        data = Mock(rows={"sample": row}, plan={"test_camera_closeups": []})
+        records = {"sample": {"full": [((0, 0, 30, 50), 0.99), ((0, 0, 20, 40), 0.75)]}}
+        counts = summarize(data, records)["full"]
+        self.assertEqual(counts["multi_truth"], 3)
+        self.assertEqual(counts["multi_found"], 1)
+        self.assertEqual(counts["small_group_truth"], 2)
+        self.assertEqual(counts["small_group_found"], 1)
+        self.assertEqual(counts["duplicates"], 1)
+        self.assertEqual(counts["unmatched"], 1)

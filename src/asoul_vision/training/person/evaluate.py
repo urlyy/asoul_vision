@@ -1,15 +1,19 @@
-"""Evaluate one-to-one person matches, contained duplicates, true closeups and virtual half-body cameras."""
+"""Evaluate one detector or the desktop detection cascade on the same annotated views."""
 
 import argparse
 import json
 from collections import Counter
 from pathlib import Path
 
+from asoul_vision.assets import write_json
+from asoul_vision.cascade import ReviewedDetector
 from asoul_vision.detector import PersonDetector
 from asoul_vision.tracking import iou
 
 from ..paths import parse_selection
 from .samples import Examples, sideways_probes, upper_camera
+
+CAMERAS = {"half": None, "upper22": 0.22, "upper32": 0.32}
 
 
 def area(b):
@@ -34,9 +38,10 @@ def match(boxes, truth):
 
 def score(counts, predictions, truth):
     boxes = [b for b, _ in predictions]
-    ct = Counter(frames=1, truth=len(truth), predicted=len(boxes))
+    ct = Counter(frames=1, truth=len(truth), predicted=len(boxes), duplicates=0)
     matched = match(boxes, truth)
     ct["found"] = len(matched)
+    ct["unmatched"] = len(boxes) - len(matched)
     owners = set(matched.values())
     for i, b in enumerate(boxes):
         if i not in matched and any(
@@ -49,12 +54,11 @@ def score(counts, predictions, truth):
         ):
             ct["duplicates"] += 1
     ct["frames_with_duplicates"] = int(ct["duplicates"] > 0)
-    ct["duplicates"] += 0
     counts.update(ct)
     return owners
 
 
-def evaluate(detector, examples, split, stride=1, predictions=None, threshold=0.5, lateral=False):
+def evaluate(detector, examples, split, stride=1, predictions=None, threshold=0.5, lateral=False, *, extra_scenes=False):
     if split not in ("val", "test"):
         raise ValueError("Choose val or test for evaluation")
     detector.threshold = threshold
@@ -63,11 +67,13 @@ def evaluate(detector, examples, split, stride=1, predictions=None, threshold=0.
         im, _ = examples.scene(r)
         pred = detector.boxes(im)
         record = {"full": pred}
-        crop = upper_camera(r)
-        if crop:
-            image, gt = examples.scene(r, crop)
-            partial = detector.boxes(image)
-            record["half"] = dict(camera=crop, truth=gt.astype(int).tolist(), detections=partial)
+        for view, ratio in CAMERAS.items():
+            if ratio is not None and not extra_scenes:
+                continue
+            crop = upper_camera(r, ratio)
+            if crop:
+                image, gt = examples.scene(r, crop)
+                record[view] = dict(camera=crop, truth=gt.astype(int).tolist(), detections=detector.boxes(image))
         records[r["id"]] = record
     key = "validation_pose_frames" if split == "val" else "test_pose_frames"
     for rid in examples.plan[key]:
@@ -77,25 +83,30 @@ def evaluate(detector, examples, split, stride=1, predictions=None, threshold=0.
     if lateral:
         for i, (im, truth) in enumerate(sideways_probes(examples, split)):
             records[f"sideways-{i}"] = {"sideways": detector.boxes(im), "truth": truth.astype(int).tolist()}
-    return summarize(examples, records, threshold)
+    return summarize(examples, records)
 
 
-def summarize(examples, records, threshold=0.5):
-    natural, half, poses, lateral = Counter(), Counter(), Counter(), Counter()
+def summarize(examples, records):
+    natural, poses, lateral = Counter(), Counter(), Counter()
+    cameras = {view: Counter() for view in CAMERAS}
     overlap, actual = Counter(), Counter()
     closeups = {(p["frame"], p["person"]) for p in examples.plan["test_camera_closeups"]}
 
-    def keep(detections):
-        return [result for result in detections if result[1] >= threshold]
-
+    # The cascade keeps the original score when a second detector confirms a weak box.
+    # All returned boxes have already passed the detector's acceptance rules.
     for rid, record in records.items():
         if "sideways" in record:
-            score(lateral, keep(record["sideways"]), record["truth"])
+            score(lateral, record["sideways"], record["truth"])
             continue
-        truth = [person["box"] for person in examples.rows[rid]["people"]]
+        row = examples.rows[rid]
+        truth = [person["box"] for person in row["people"]]
         if "full" in record:
-            matches = score(natural, keep(record["full"]), truth)
+            matches = score(natural, record["full"], truth)
+            if len(truth) >= 2:
+                natural.update(multi_truth=len(truth), multi_found=len(matches))
             for j, box in enumerate(truth):
+                if len(truth) >= 3 and box[3] - box[1] <= row["height"] * 0.5:
+                    natural.update(small_group_truth=1, small_group_found=int(j in matches))
                 if any(
                     i != j and intersection(box, b) >= 0.15 * min(area(box), area(b))
                     for i, b in enumerate(truth)
@@ -103,18 +114,20 @@ def summarize(examples, records, threshold=0.5):
                     overlap.update(truth=1, found=int(j in matches))
                 if (rid, j) in closeups:
                     actual.update(truth=1, found=int(j in matches))
-        if "half" in record:
-            camera = record["half"]
-            score(half, keep(camera["detections"]), camera["truth"])
+        for view, counts in cameras.items():
+            if view in record:
+                camera = record[view]
+                score(counts, camera["detections"], camera["truth"])
         if "reviewed_pose" in record:
-            score(poses, keep(record["reviewed_pose"]), truth)
+            score(poses, record["reviewed_pose"], truth)
     result = dict(
         full=dict(natural),
-        half_camera=dict(half),
+        half_camera=dict(cameras.pop("half")),
         overlapping_people=dict(overlap),
         reviewed_floor_and_seated=dict(poses),
         reviewed_closeups=dict(actual),
     )
+    result.update({view: dict(counts) for view, counts in cameras.items() if counts})
     if lateral:
         result["sideways_camera"] = dict(lateral)
     return result
@@ -142,27 +155,25 @@ def selection_score(metrics):
     return quality
 
 
-def write_json(path, value):
-    path = Path(path)
-    path.parent.mkdir(exist_ok=True, parents=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", "utf8")
-    tmp.replace(path)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--selection", type=Path)
     parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--secondary", type=Path, help="Enable desktop confirmation and 960px fallback")
+    parser.add_argument("--extra-scenes", action="store_true", help="Also evaluate 22% and 32% upper-body crops")
     parser.add_argument("--split", choices=["val", "test"], default="test")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--predictions", type=Path)
     args = parse_selection(parser)
     examples = Examples(args.dataset, args.selection)
     detector = PersonDetector(str(args.model.resolve()), size=640)
+    if args.secondary:
+        detector = ReviewedDetector(detector, PersonDetector(str(args.secondary.resolve()), size=640))
     predictions = {} if args.predictions else None
-    metrics = evaluate(detector, examples, args.split, predictions=predictions, lateral=True)
+    metrics = evaluate(
+        detector, examples, args.split, predictions=predictions, lateral=True, extra_scenes=args.extra_scenes
+    )
     write_json(args.output, metrics)
     if args.predictions:
         write_json(args.predictions, predictions)

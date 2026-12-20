@@ -1,7 +1,6 @@
 """Export a trained YOLO26 detector with the desktop raw xywh + score interface."""
 
 import argparse
-import hashlib
 import json
 import tempfile
 from pathlib import Path
@@ -11,10 +10,7 @@ import onnxruntime as ort
 import torch
 from ultralytics import YOLO
 
-
-def file_hash(path):
-    with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+from asoul_vision.assets import digest
 
 
 def export_detector(checkpoint, output, branch="one2one"):
@@ -83,8 +79,8 @@ def export_detector(checkpoint, output, branch="one2one"):
         candidate.replace(output)
     return dict(
         branch=branch,
-        checkpoint_sha256=file_hash(checkpoint),
-        onnx_sha256=file_hash(output),
+        checkpoint_sha256=digest(Path(checkpoint)),
+        onnx_sha256=digest(output),
         verification=checks,
     )
 

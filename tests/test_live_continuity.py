@@ -343,6 +343,7 @@ class WorkerReplies(unittest.TestCase):
             with (
                 self.subTest(device=device),
                 patch.dict(os.environ, ZV_DEVICE=device, ZV_WORKER_CUDA_PROBE="1", ZV_REQUIRE_CUDA="1"),
+                patch("asoul_vision.live.available_commit_mib", return_value=8192),
                 patch("asoul_vision.live.sys.stderr", StringIO()),
                 patch("asoul_vision.live.rgb"),
                 patch("asoul_vision.live.Pipeline") as constructor,

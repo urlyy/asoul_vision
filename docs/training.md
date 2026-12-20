@@ -87,7 +87,7 @@ Copy-Item runs/detector-n/closeup/person-yolo26n.onnx runs/detectors/
 Copy-Item runs/detector-s/context/person-yolo26s.onnx runs/detectors/
 ~~~
 
-将 `--detectors` 指向 `runs/detectors`。可用 `python -m asoul_vision.training.person.evaluate --help` 查看检测器专项评测，`evaluate_crowds`、`probe` 和 `compare` 分别检查多人、固定回归帧和两台检测器的配对结果。
+将 `--detectors` 指向 `runs/detectors`。检查补检效果见[检测器专项评测](#检测器专项评测)。
 
 ### 每阶段做什么
 
@@ -105,9 +105,7 @@ Copy-Item runs/detector-s/context/person-yolo26s.onnx runs/detectors/
 
 每个阶段独立启动 Python 进程。`--through features` 等参数可停在指定阶段，`--resume` 按 `run.json` 核对命令、输入清单、训练与验证原图和蒙版、权重及已记录的产物摘要后跳过完成项。中断发生在某阶段内部时，从该阶段重新开始，保留原产物的阶段可能要求换新目录。原图、蒙版、清单或模型改变后另开一轮。不要跨数据版本复用比较特征。
 
-### 复现范围
-
-2026 年 12 月 13 日试用版先用续训的检测器适配分类器，再选用原有 n/s 组合进行最终校准。当次使用 85 张已审核的训练侧陌生图片。省略外部样本、更换检测器起点、改变审核清单或 CUDA 环境都会影响结果。命令能复现方法，不能保证得到相同文件摘要。检查 `run.json` 中的人数与来源、`pairs/report.json` 中的分支选择及最终 `models.review.json` 中的校准和输入记录。实际模型组合以各自的 `models/manifest.json` 为准。
+复现时请核对 `run.json` 中的样本数量与来源、`pairs/report.json` 中的分支选择、`models.review.json` 中的校准记录和 `models/manifest.json` 中的权重摘要。
 
 ## 评测和对照
 
@@ -133,6 +131,19 @@ Copy-Item runs/detector-s/context/person-yolo26s.onnx runs/detectors/
 ~~~
 
 回放使用实际 `Live.update` 跟踪和衣款确认逻辑。每隔指定帧数更新一次，所有标注帧都会解码且只在标注时刻计分。`--lag` 模拟结果晚一个采样帧返回。去掉该参数测同步流程。它不包含桌面叠加显示，完整桌面体验仍需单独试用。
+
+### 检测器专项评测
+
+只检查人物框时，用下面的命令对比单个检测器和桌面单帧补检。两次都传 `--extra-scenes`，可在半身之外检查顶部 22% 和 32% 的裁切。输出中的 `full` 分别统计多人画面、小人物、未匹配框和重复框。小人物指至少三人同屏且人物高度不超过画面一半。
+
+~~~powershell
+$det = @("--dataset", "dataset", "--split", "val", "--model", "models/person-yolo26n.onnx", "--extra-scenes")
+& $py -m asoul_vision.training.person.evaluate @det --output runs/primary.json --predictions runs/primary-boxes.json
+& $py -m asoul_vision.training.person.evaluate @det --secondary models/person-yolo26s.onnx --output runs/reviewed.json --predictions runs/reviewed-boxes.json
+& $py -m asoul_vision.training.person.compare --dataset dataset --split val --baseline runs/primary-boxes.json --candidate runs/reviewed-boxes.json --output runs/detection-diff.json
+~~~
+
+同目录的 `select` 按验证集得分选择候选检测器，`benchmark` 单测检测耗时与显存，`probe` 检查自备回归帧。运行 `python -m asoul_vision.training.person.benchmark --help` 查看参数，其他工具替换末尾模块名即可。
 
 ## 导出 INT8 衣款模型
 

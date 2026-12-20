@@ -37,4 +37,4 @@
 uv run asoul evaluate --split test --camera --output runs/test.json
 ```
 
-候选与当前模型的对照、外部样本清单格式和视频回放方法见[训练与验收](training.md)。[推理说明](inference.md)中的历史耗时不能代表本版在当前设备上的表现。
+候选与当前模型的对照、外部样本清单格式和视频回放方法见[训练与验收](training.md)。

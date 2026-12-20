@@ -29,15 +29,8 @@ uv run asoul models download --sam
 
 ## 同步与维护
 
-「同步训练数据」将审核结果同步到数据集。可先在命令行预览，再正式同步。同步不会自动训练模型。
-
-```powershell
-uv run asoul dataset sync --dry-run
-uv run asoul dataset sync
-```
+点击「同步训练数据」更新训练快照。同步不会自动训练模型。命令行预览、同步、校验和备份方法见[本地数据集](../dataset/README.md)。
 
 默认标注库为 `dataset/review/labels.sqlite3`。导入副本位于同级 `frames/` 目录，文件名由内容哈希和扩展名组成。新导入图片的原始绝对路径保存在 `sheets.notes` 第一行，因此 BV 号和时间戳可从原文件名追溯。已有记录中不带 `@frames/` 前缀的路径仍相对于 `settings.gallery` 解析。请保留这些文件的原位置，避免标注失去关联。
 
-备份前关闭标注台，保留整个 `dataset/`（包含 `review/` 和配套的 `splits/source.json`）、统一衣款目录及外部引用的原图。
-
-迁移旧库时，请使用独立的备份副本。迁移会保留原记录 ID、视图序号、修订号、参考框和蒙版，移除旧库中跳过的记录。图中有跳过的人物时，整张图按标注不完整处理。
+迁移旧库时，请对独立的备份副本调用 [migrate_legacy](../src/asoul_vision/annotation/migration.py)。迁移会保留原记录 ID、视图序号、修订号、参考框和蒙版，移除旧库中跳过的记录。图中有跳过的人物时，整张图按标注不完整处理。

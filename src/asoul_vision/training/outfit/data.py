@@ -1,21 +1,16 @@
 """Deterministic training inputs made from the reviewed annotation and partition."""
 
-import hashlib
 import json
 
 import cv2
 import numpy as np
 from PIL import Image
 
+from asoul_vision.assets import digest
 from asoul_vision.data import rgb, training_records
 from asoul_vision.tracking import iou
 
 from . import GRID, SIDE
-
-
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def background_box(row):

@@ -21,17 +21,17 @@ from ultralytics import YOLO
 from ultralytics.cfg import get_cfg
 from ultralytics.utils.torch_utils import ModelEMA
 
+from asoul_vision.assets import digest, write_json
 from asoul_vision.detector import PersonDetector
 
 from ..paths import parse_selection
 from .crowds import crowd_order, crowd_scene
-from .evaluate import area, evaluate, intersection, selection_score, write_json
+from .evaluate import area, evaluate, intersection, selection_score
 from .export import export_detector
 from .samples import (
     Examples,
     PoseScenes,
     SidewaysScenes,
-    digest,
     resize_scene,
     upper_camera,
 )

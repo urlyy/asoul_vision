@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from ..catalog import MEMBERS
 from .directory import Outfit, OutfitCatalog
-from .dataset import Store, source_key
+from .dataset import Store, source_name
 
 
 def clothing_thumbnail(store, sheet_id, revision, size, region):
@@ -110,8 +110,7 @@ class SamplesDialog(QDialog):
         self.summary.setText(f"{len(rows)} 个人物区域" if rows else "这个组合还没有人物区域。")
         jobs = []
         for row, (ident, rev, path, notes, status, region, _) in enumerate(rows):
-            source = notes.split("\n", 1)[0].removeprefix("录播原图 ") if path.startswith("@frames/") else source_key(path)
-            source = source.replace("\\", "/").rsplit("/", 1)[-1]
+            source = source_name(path, notes)
             detail = "已通过" if status == "known" else "待确认"
             selected = preview is not None and (ident, region) == (preview[0], preview[5])
             if selected:

@@ -28,20 +28,16 @@
 
 ## Windows App
 
-**已安装 1.0.0 的用户请手动更新。** 本次更新沿用版本号，应用内不会提示同版本更新。先备份自定义衣款名，退出应用后重新安装。Lite 用户还需要替换下方链接中的六个运行文件。
-
 | 安装包 | 适合谁 | 模型放在哪里 |
 | --- | --- | --- |
 | [**Full**](https://github.com/urlyy/asoul_vision/releases/download/v1.0.0/asoul_vision_1.0.0_full_x64-setup.exe) | 初次使用，想一次装好模型 | 六个运行文件随安装包提供 |
-| [**Lite**](https://github.com/urlyy/asoul_vision/releases/download/v1.0.0/asoul_vision_1.0.0_lite_x64-setup.exe) | 想单独管理模型 | 按[下载说明](docs/modelscope.md)将[魔搭 v1.0.0 模型](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0)放进安装目录下的 `models/` |
+| [**Lite**](https://github.com/urlyy/asoul_vision/releases/download/v1.0.0/asoul_vision_1.0.0_lite_x64-setup.exe) | 想单独管理模型 | 按[下载说明](docs/modelscope.md)将[魔搭 v1.0.0 目录](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0)里的所有文件复制到安装目录下的 `models/` |
 
-两个版本任选一个即可。三路衣款模型使用 INT8 权重量化，六个运行文件共约 613 MB。两个版本首次开启识别时都需要联网安装 Python 推理依赖。
+Full 和 Lite 都使用全部五个模型，遇到难以判断的衣款会再复核，尽量减少误认。二次开发者可按需[选择模型组合](docs/inference.md#选择模型组合)。
 
-App 启动后自动识别主显示器上的画面。你可以在设置窗口切换显示器，也可以选择自动(速度优先)、GPU（CUDA）或 CPU。
+五个模型和复核配置共约 613 MB。两个版本首次开启识别时都需要联网安装 Python 推理依赖。
 
-「自动(速度优先)」优先使用 CUDA，启动时只加载一套模型。人物检测持续偏慢且系统内存充足时，应用会在后台比较 CPU 和 GPU 的检测速度。衣款分类只在 GPU 推理失败时按需加载对应的 CPU 模型。CUDA 不可用时使用 CPU。状态栏会显示检测和分类各自使用的设备。
-
-闲置的 CPU 检测副本会在 30 秒后释放。系统内存紧张时，应用会提前释放备用副本。剩余内存过低时会暂停采集，等内存恢复后继续识别。
+App 启动后自动识别主显示器。设置窗口可以切换显示器和推理设备。默认优先使用 NVIDIA GPU（CUDA），不可用时使用 CPU。状态栏分别显示检测和分类使用的设备。内存不足时，应用会暂停采集，等内存恢复后继续识别。
 
 最小化窗口后，App 会继续识别。点击「停止识别」会释放整个识别进程，下次开启时需要重新加载模型。关闭窗口退出应用。
 
@@ -93,30 +89,11 @@ uv run asoul video sample.mp4 --start 120 --seconds 5
 
 有 NVIDIA 显卡的 Windows 或 Linux 用户可另设 `UV_PROJECT_ENVIRONMENT=.venv-gpu` 并执行 `uv run --no-default-groups --group gpu asoul predict desktop/probe.webp`。
 
-## 标注、训练和图鉴
-
-```sh
-uv run asoul models download --sam
-uv run --group annotation asoul annotate
-uv run asoul dataset sync --dry-run
-uv run asoul dataset sync
-uv run asoul dataset check
-uv run asoul site --refresh
-```
-
-1. [标注台](docs/annotation.md)支持导入图片或目录，AI 检测、分类和 SAM 分割，手动改框、修蒙版与改标签，整图审核、查看已通过画廊、退回和永久删除。可直接在标注台同步。
-2. [本地数据集](docs/dataset.md)按原图合并，通过的视图全部入库。需要对整座画廊拟合时，用 `asoul dataset compose` 搭配独立校准库。[训练说明](docs/training.md)包含环境、候选训练、对比和回滚。
-3. 衣款名只有一份可编辑来源 [catalog/outfits.json](catalog/outfits.json)。也可在标注台「服装目录」中修改。改名时保留 ID，已有类别无需重训。源码推理和标注台在重启后读取新名字。站点和桌面包需要重新构建。
-4. `uv run asoul site` 无需数据集。`--refresh` 额外更新公开统计并补齐缺失的代表图。运行 `uv run python -m http.server 4173 --bind 127.0.0.1 --directory dist/site` 后打开[本地图鉴](http://127.0.0.1:4173/)。
-
 ## 开发导航
 
-先看[项目约定](docs/spec.md)和 [AGENTS.md](AGENTS.md)。桌面本地构建、安装包和更新发布见[发布说明](docs/release.md)。
+- [标注自己的图片](docs/annotation.md) · [准备本地数据集](dataset/README.md) · [训练和评测](docs/training.md)。项目数据集暂不公开。
+- [项目结构和常用检查](docs/spec.md) · [本地预览图鉴](docs/spec.md#本地预览图鉴) · [桌面构建与发布](docs/release.md) · [协作说明](AGENTS.md)。
 
 仓库内置两个开发技能。用 [bili-download-cli](.agents/skills/bili-download-cli/SKILL.md) 下载 B 站录播，用 [sloptrim-zh](.agents/skills/sloptrim-zh/SKILL.md) 润色中文文档。
 
-自有源码采用 [AGPL-3.0-only](LICENSE)，Copyright © 2026 asoul_vision contributors。第三方[模型](docs/models.md)、素材、[标注](docs/dataset.md)和[字体](site/fonts/OFL.txt)分别遵循各自许可。
-
-## 数据集
-
-数据集暂不公开。仓库保留[目录结构和标注入门说明](dataset/README.md)。
+自有源码采用 [AGPL-3.0-only](LICENSE)，Copyright © 2026 asoul_vision contributors。第三方[模型](docs/models.md)、素材、[标注](dataset/README.md#许可说明)和[字体](site/fonts/OFL.txt)分别遵循各自许可。

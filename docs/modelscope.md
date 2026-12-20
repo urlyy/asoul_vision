@@ -1,31 +1,37 @@
 # 魔搭模型下载与发布
 
-Full 版已内置模型。第一次使用 Lite 版时，请把与程序版本匹配的六个文件放入安装目录下的 `models` 文件夹。`models`、`runtime` 和程序的可执行文件在同一层。
+Full 版已内置模型。
 
 ## Lite 用户
 
-1. 请先安装[新版 Lite](https://github.com/urlyy/asoul_vision/releases/tag/v1.0.0)，再从 [v1.0.0 模型目录](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0)下载六个运行文件，共约 613 MB。本次沿用版本号，旧版 Lite 的清单无法校验新版 INT8 权重。
-2. 下载下列六个文件，直接放入 `models/`。保留文件名，不要嵌套版本目录。无需替换 `runtime/` 内的文件。
+1. 在 Lite 版中点击「打开 models 文件夹」。
+2. 下载[魔搭 v1.0.0 目录](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0)里的**所有文件**（约 613 MB），全部复制到刚打开的 `models` 文件夹。
+3. 重新开启识别。Lite 会用安装包内置的清单校验模型。
 
-   ```text
-   models/
-     person-yolo26n.onnx
-     person-yolo26s.onnx
-     member-outfit-dinov3.onnx
-     member-outfit-review.onnx
-     member-outfit-visibility.onnx
-     review-policy.json
-   ```
+复制后的安装目录如下。
 
-3. 重新开启识别。若程序提示文件缺失或校验失败，请核对版本和路径，再重新下载出错的文件。[清单](https://www.modelscope.cn/models/urlyydesu/asoul_vision/resolve/master/v1.0.0/manifest.json)列出了文件大小和 SHA-256。Lite 使用随程序安装的清单，无需下载或替换它。
+```text
+安装目录/
+├── asoul_vision.exe
+├── runtime/
+└── models/
+    ├── LICENSE
+    ├── manifest.json
+    ├── person-yolo26n.onnx
+    ├── person-yolo26s.onnx
+    ├── member-outfit-dinov3.onnx
+    ├── member-outfit-review.onnx
+    ├── member-outfit-visibility.onnx
+    └── review-policy.json
+```
 
 已安装 uv 的用户也可以用 [ModelScope Hub CLI](https://pypi.org/project/modelscope-hub/0.7.3/) 下载。以下以 1.0.0 为例，其他版本请替换命令中的版本目录。
 
 ```sh
-uvx --default-index https://pypi.org/simple --from modelscope-hub==0.7.3 ms-hub download urlyydesu/asoul_vision v1.0.0/person-yolo26n.onnx v1.0.0/person-yolo26s.onnx v1.0.0/member-outfit-dinov3.onnx v1.0.0/member-outfit-review.onnx v1.0.0/member-outfit-visibility.onnx v1.0.0/review-policy.json --revision master --local-dir download
+uvx --default-index https://pypi.org/simple --from modelscope-hub==0.7.3 ms-hub download urlyydesu/asoul_vision v1.0.0/person-yolo26n.onnx v1.0.0/person-yolo26s.onnx v1.0.0/member-outfit-dinov3.onnx v1.0.0/member-outfit-review.onnx v1.0.0/member-outfit-visibility.onnx v1.0.0/review-policy.json v1.0.0/manifest.json v1.0.0/LICENSE --revision master --local-dir download
 ```
 
-命令会保留子目录。将 `download/v1.0.0/` 内的六个文件复制到安装目录的 `models/` 即可。
+命令会保留子目录。将 `download/v1.0.0/` 内的所有文件复制到安装目录的 `models/` 即可。
 
 ## 源码环境与 CI
 

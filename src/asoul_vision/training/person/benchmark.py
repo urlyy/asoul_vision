@@ -10,12 +10,12 @@ from time import perf_counter
 import numpy as np
 import onnxruntime as ort
 
+from asoul_vision.assets import digest, write_json
 from asoul_vision.data import rgb
 from asoul_vision.detector import PersonDetector
 
 from ..paths import parse_selection
-from .evaluate import write_json
-from .samples import Examples, digest
+from .samples import Examples
 
 
 def process_gpu_memory_mib():

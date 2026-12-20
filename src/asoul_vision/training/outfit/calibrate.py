@@ -11,25 +11,16 @@ import numpy as np
 from asoul_vision.data import rgb, training_records
 from asoul_vision.detector import PersonDetector, session
 from asoul_vision.pair_rescue import catalog_confidence
-from asoul_vision.tracking import iou
+from asoul_vision.training.person.evaluate import match
 
 from .data import background_box, digest
 
 
 def detected_labels(boxes, people, classes):
     labels = np.full(len(boxes), -1, dtype=int)
-    used_boxes, used_people = set(), set()
-    edges = sorted(
-        ((iou(b, p["box"]), i, j) for i, b in enumerate(boxes) for j, p in enumerate(people)), reverse=True
-    )
-    for overlap, i, j in edges:
-        if overlap < 0.5:
-            break
-        if i not in used_boxes and j not in used_people:
-            p = people[j]
-            labels[i] = classes.get((p["member"], p["outfit_id"]), -1)
-            used_boxes.add(i)
-            used_people.add(j)
+    for i, j in match(boxes, [p["box"] for p in people]).items():
+        p = people[j]
+        labels[i] = classes.get((p["member"], p["outfit_id"]), -1)
     return labels
 
 
