@@ -200,8 +200,14 @@ const home = document.querySelector("#home");
 const dataset = document.querySelector("#dataset");
 const gallery = document.querySelector("#gallery");
 const videos = document.querySelector("#videos");
-const pages = [home, dataset, gallery, videos];
+const sections = [home, dataset, gallery, videos];
 const order = new Intl.Collator("zh-CN", {numeric: true});
+const siteRoot = new URL(".", document.baseURI);
+let pending;
+
+function plainClick(event) {
+  return !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+}
 
 function setPreview(image, outfit) {
   image.classList.toggle("missing-preview", !outfit.preview);
@@ -224,8 +230,12 @@ function addCollection(member, outfits) {
     const link = node("a");
     link.href = encodeURIComponent(outfit.route) + "/";
     link.setAttribute("aria-label", names[member] + " · " + outfit.name);
-    link.addEventListener("click", () => {
+    link.addEventListener("click", event => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
       history.replaceState({galleryTop: main.scrollTop}, "");
+      history.pushState({outfit: outfit.id}, "", link.href);
+      showVideos(outfit);
     });
     link.append(portrait, outfit.name);
     if (outfit.video_count) {
@@ -283,14 +293,17 @@ function videoCard(record) {
 }
 
 function showVideos(item) {
+  pending?.abort();
+  for (const section of sections) section.hidden = section !== videos;
+  main.scrollTop = 0;
+  document.querySelector('nav a[href="#gallery"]').setAttribute("aria-current", "page");
   // 从图鉴进入时复用历史记录里的滚动位置，独立打开时使用普通链接。
-  if (document.referrer === new URL(".", document.baseURI).href && history.length > 1) {
-    videos.querySelector(".gallery-back").addEventListener("click", event => {
-      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  videos.querySelector(".gallery-back").onclick = event => {
+    if (plainClick(event) && (history.state?.outfit || document.referrer === siteRoot.href) && history.length > 1) {
       event.preventDefault();
       history.back();
-    });
-  }
+    }
+  };
   const count = item.video_count;
   document.title = names[item.member] + " · " + item.name + " | asoul_vision";
   videos.style.setProperty("--theme", themeColors[item.member]);
@@ -299,20 +312,32 @@ function showVideos(item) {
   videos.querySelector("header p").textContent = names[item.member] + " · " + count + " 场录播";
   const grid = videos.querySelector(".video-grid");
   const pager = videos.querySelector("#pager");
+  grid.replaceChildren();
+  pager.hidden = true;
   if (!count) {
+    videos.querySelector(".empty").textContent = "暂未收录这款衣服的录播。";
     videos.querySelector(".empty").hidden = false;
     return;
   }
   const pages = Math.ceil(count / Number(pager.dataset.pageSize));
   const requested = Number(new URLSearchParams(location.search).get("page"));
-  const page = Math.min(pages, Math.max(1, Math.floor(requested) || 1));
-  function addPage(n, text) {
-    const link = node("a", text);
-    link.href = item.route + "/?page=" + n;
-    if (n === page) link.setAttribute("aria-current", "page");
-    pager.append(link);
-  }
-  if (pages > 1) {
+  let page = Math.min(pages, Math.max(1, Math.floor(requested) || 1));
+  function renderPager() {
+    if (pages <= 1) return;
+    function addPage(n, text) {
+      const link = node("a", text);
+      const url = new URL(location.href);
+      url.searchParams.set("page", n);
+      link.href = url.href;
+      if (n === page) link.setAttribute("aria-current", "page");
+      link.onclick = event => {
+        if (!plainClick(event)) return;
+        event.preventDefault();
+        if (n !== page) loadPage(n);
+      };
+      pager.append(link);
+    }
+    pager.replaceChildren();
     pager.hidden = false;
     if (page > 1) addPage(page - 1, "上一页");
     for (let n = 1; n <= pages; n++) {
@@ -321,30 +346,45 @@ function showVideos(item) {
     }
     if (page < pages) addPage(page + 1, "下一页");
   }
-  async function loadPage() {
+  async function loadPage(target) {
+    pending?.abort();
+    const controller = new AbortController();
+    pending = controller;
     const message = videos.querySelector(".empty");
     message.hidden = false;
     message.textContent = "加载中…";
     try {
-      const response = await fetch("media/videos/" + item.id + "/" + page + ".json" + assetVersion);
+      const response = await fetch("media/videos/" + item.id + "/" + target + ".json" + assetVersion,
+        {signal: controller.signal});
       if (!response.ok) throw Error("录播加载失败");
       const records = await response.json();
+      if (controller.signal.aborted) return;
       if (!records.length) throw Error("录播列表为空");
       grid.replaceChildren(...records.map(videoCard));
       message.hidden = true;
+      if (target !== page) {
+        page = target;
+        // 翻页不增加历史记录，返回时仍能直接回到图鉴。
+        const url = new URL(location.href);
+        url.searchParams.set("page", page);
+        history.replaceState(history.state, "", url);
+        renderPager();
+      }
     } catch {
+      if (controller.signal.aborted) return;
       const retry = node("button", "加载失败，点击重试");
-      retry.onclick = loadPage;
+      retry.onclick = () => loadPage(target);
       message.replaceChildren(retry);
     }
   }
-  loadPage();
+  renderPager();
+  loadPage(page);
 }
 
 function navigate() {
   const id = location.hash.slice(1);
   const page = id === "dataset" ? dataset : id === "gallery" || Object.hasOwn(names, id) ? gallery : home;
-  for (const section of pages) section.hidden = section !== page;
+  for (const section of sections) section.hidden = section !== page;
   for (const link of document.querySelectorAll("nav a.home")) {
     if (link.hash === "#" + page.id) {
       link.setAttribute("aria-current", "page");
@@ -363,9 +403,6 @@ async function start() {
   const data = await response.json();
   const current = data.outfits.find(item => item.id === document.body.dataset.outfit);
   if (current) {
-    document.querySelector('nav a[href="#gallery"]').setAttribute("aria-current", "page");
-    home.hidden = true;
-    videos.hidden = false;
     showVideos(current);
     return;
   }
@@ -382,7 +419,19 @@ async function start() {
   for (const member of Object.keys(names)) {
     addCollection(member, data.outfits.filter(item => item.member === member));
   }
-  window.addEventListener("hashchange", navigate);
+  // 切换到衣款路径后，图片、分页数据和导航仍相对站点根目录解析。
+  const base = node("base");
+  base.href = siteRoot.href;
+  document.head.prepend(base);
+  history.scrollRestoration = "manual";
+  window.addEventListener("popstate", () => {
+    const item = data.outfits.find(item => item.id === history.state?.outfit);
+    if (item) showVideos(item);
+    else {
+      pending?.abort();
+      navigate();
+    }
+  });
   navigate();
 }
 
