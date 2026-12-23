@@ -2,6 +2,7 @@ const names = {
   bella: "贝拉kira", diana: "嘉然今天吃什么", eileen: "乃琳Queen",
   fiona: "心宜不是心仪", gladys: "思诺snow",
 };
+const memberUploaders = new Set(Object.values(names));
 const themeColors = {bella:"#DB7D74",diana:"#E799B0",eileen:"#576690",fiona:"#C93773",gladys:"#7252C0"};
 const main = document.querySelector("main");
 const format = new Intl.NumberFormat("zh-CN");
@@ -311,7 +312,8 @@ function videoCard(record, inArchive = false) {
   const [year, month, day] = record.date.slice(0, 10).split("-");
   const time = node("time", year + "年" + Number(month) + "月" + Number(day) + "日");
   time.dateTime = record.date.slice(0, 10);
-  info.append(node("span", record.up), " · ", time);
+  if (memberUploaders.has(record.up)) info.append(node("span", record.up), " · ");
+  info.append(time);
   link.append(info);
   return card;
 }
@@ -488,8 +490,9 @@ function showRecording(record, page) {
     list.append(item);
   }
   document.title = record.title + " | 录播清单";
-  recordings.replaceChildren(back, heading,
-    node("p", record.up + " · " + record.date.slice(0, 10) + " · " + entries.length + " 款服装"), list);
+  const meta = [record.date.slice(0, 10), entries.length + " 款服装"];
+  if (memberUploaders.has(record.up)) meta.unshift(record.up);
+  recordings.replaceChildren(back, heading, node("p", meta.join(" · ")), list);
 }
 
 function archiveMatches(record, terms, from, to) {
