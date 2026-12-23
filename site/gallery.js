@@ -399,7 +399,6 @@ function renderPager(pager, page, pages, href, loadPage) {
   if (pages <= 1) return;
   const numbers = node("span");
   numbers.className = "page-numbers";
-  const compactStart = Math.max(1, Math.min(page - 1, pages - 2));
   function addPage(n, text, label) {
     const link = node("a", text);
     link.href = href(n);
@@ -416,11 +415,7 @@ function renderPager(pager, page, pages, href, loadPage) {
     if (text === "上一页" || text === "下一页") {
       link.rel = n < page ? "prev" : "next";
       pager.append(link);
-    } else {
-      // Keep three consecutive numbers around the current page on narrow screens.
-      if (pages > 5 && (label || n < compactStart || n > compactStart + 2)) link.className = "wide-page";
-      numbers.append(link);
-    }
+    } else numbers.append(link);
   }
   if (page > 1) addPage(page - 1, "上一页");
   pager.append(numbers);
@@ -449,7 +444,7 @@ function renderPager(pager, page, pages, href, loadPage) {
   input.onfocus = () => input.select();
   const submit = node("button", "跳转");
   submit.type = "submit";
-  jump.append("到第", input, "页", submit);
+  jump.append(node("span", "到第"), input, node("span", "页"), submit);
   jump.onsubmit = event => {
     event.preventDefault();
     const target = input.valueAsNumber;
