@@ -30,6 +30,7 @@ def configure(commands):
     site = commands.add_parser("site", help="构建静态服装图鉴")
     site.add_argument("--output", type=Path, default=PROJECT / "dist/site")
     site.add_argument("--refresh", action="store_true", help="从本地数据集更新计数和缺失缩略图")
+    site.add_argument("--serve", action="store_true", help="刷新并构建图鉴，在 http://127.0.0.1:4173/ 预览")
     for cmd in (label, sync, check, compose, site):
         cmd.add_argument("--dataset", type=Path, default=ROOT / "dataset")
 
@@ -85,11 +86,22 @@ def run(args):
     if args.command == "site":
         sys.path.insert(0, str(PROJECT))
         from tools import build_site
-        if args.refresh:
+        if args.refresh or args.serve:
             from tools import gallery
             gallery.build(args.dataset, PROJECT / "site/media")
         build_site.build(args.output)
         print(args.output)
+        if args.serve:
+            from functools import partial
+            from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+            handler = partial(SimpleHTTPRequestHandler, directory=args.output)
+            with ThreadingHTTPServer(("127.0.0.1", 4173), handler) as server:
+                print("本地图鉴 http://127.0.0.1:4173/ （按 Ctrl+C 停止）", flush=True)
+                try:
+                    server.serve_forever()
+                except KeyboardInterrupt:
+                    pass
         return 0
     if args.command == "dataset":
         from ..dataset.sync import check_dataset, sync_dataset

@@ -1,0 +1,4 @@
+interface:
+  display_name: "五人录播更新"
+  short_description: "增量扫描五位成员的直播回放，审核衣款截图，合并清单并更新网站字体"
+  default_prompt: "用 $recording-update 检查五位成员最近尚未收录的直播回放，按成员列出新增投稿。"

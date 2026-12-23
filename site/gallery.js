@@ -200,7 +200,10 @@ const home = document.querySelector("#home");
 const dataset = document.querySelector("#dataset");
 const gallery = document.querySelector("#gallery");
 const videos = document.querySelector("#videos");
-const sections = [home, dataset, gallery, videos];
+const recordings = document.querySelector("#recordings");
+const sections = [home, dataset, gallery, videos, recordings];
+const outfitById = new Map();
+let archive;
 const order = new Intl.Collator("zh-CN", {numeric: true});
 const siteRoot = new URL(".", document.baseURI);
 let pending;
@@ -250,27 +253,48 @@ function addCollection(member, outfits) {
   gallery.append(section);
 }
 
-function videoCard(record) {
-  const card = node("li");
+function recordingLink(bvid, point) {
   const link = node("a");
-  link.href = "https://www.bilibili.com/video/" + record.bvid + "/";
+  const url = new URL("https://www.bilibili.com/video/" + bvid + "/");
+  if (point) {
+    const [part, seconds] = point;
+    if (part > 1) url.searchParams.set("p", part);
+    url.searchParams.set("t", seconds);
+  }
+  link.href = url.href;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
+  return link;
+}
+
+function pointLabel([part, seconds]) {
+  const clock = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(n => String(n).padStart(2, "0")).join(":");
+  return "P" + part + " · " + clock;
+}
+
+function videoCard(record, inArchive = false) {
+  const card = node("li");
+  const point = record.part ? [record.part, record.seconds] : null;
+  const link = inArchive ? node("a") : recordingLink(record.bvid, point);
   card.append(link);
-  if (record.part) {
-    const seconds = record.seconds;
-    const clock = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-      .map(n => String(n).padStart(2, "0")).join(":");
-    const badge = node("a", "P" + record.part + " · " + clock);
+  if (inArchive) {
+    link.href = "#recordings/" + record.bvid;
+    const count = node("span", Object.keys(record.outfits).length + " 款 ›");
+    count.className = "video-point";
+    link.append(count);
+    link.onclick = event => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
+      history.replaceState({archiveTop: main.scrollTop}, "");
+      history.pushState({fromArchive: true}, "", link.href);
+      navigate();
+    };
+  } else if (point) {
+    const badge = recordingLink(record.bvid, point);
+    badge.textContent = pointLabel(point);
     badge.className = "video-point";
     badge.title = "点击跳到这款服装的截图位置";
-    const point = new URL(link.href);
-    if (record.part > 1) point.searchParams.set("p", record.part);
-    point.searchParams.set("t", seconds);
-    link.href = point.href;
-    badge.href = link.href;
-    badge.target = "_blank";
-    badge.rel = "noopener noreferrer";
     card.append(badge);
   }
   const title = node("span");
@@ -322,29 +346,12 @@ function showVideos(item) {
   const pages = Math.ceil(count / Number(pager.dataset.pageSize));
   const requested = Number(new URLSearchParams(location.search).get("page"));
   let page = Math.min(pages, Math.max(1, Math.floor(requested) || 1));
-  function renderPager() {
-    if (pages <= 1) return;
-    function addPage(n, text) {
-      const link = node("a", text);
+  function renderVideoPager() {
+    renderPager(pager, page, pages, n => {
       const url = new URL(location.href);
       url.searchParams.set("page", n);
-      link.href = url.href;
-      if (n === page) link.setAttribute("aria-current", "page");
-      link.onclick = event => {
-        if (!plainClick(event)) return;
-        event.preventDefault();
-        if (n !== page) loadPage(n);
-      };
-      pager.append(link);
-    }
-    pager.replaceChildren();
-    pager.hidden = false;
-    if (page > 1) addPage(page - 1, "上一页");
-    for (let n = 1; n <= pages; n++) {
-      if (n === 1 || n === pages || Math.abs(n - page) <= 1) addPage(n, n);
-      else if (Math.abs(n - page) === 2) pager.append(node("span", "…"));
-    }
-    if (page < pages) addPage(page + 1, "下一页");
+      return url.href;
+    }, loadPage);
   }
   async function loadPage(target) {
     pending?.abort();
@@ -360,15 +367,16 @@ function showVideos(item) {
       const records = await response.json();
       if (controller.signal.aborted) return;
       if (!records.length) throw Error("录播列表为空");
-      grid.replaceChildren(...records.map(videoCard));
+      grid.replaceChildren(...records.map(record => videoCard(record)));
       message.hidden = true;
       if (target !== page) {
         page = target;
+        main.scrollTop = 0;
         // 翻页不增加历史记录，返回时仍能直接回到图鉴。
         const url = new URL(location.href);
         url.searchParams.set("page", page);
         history.replaceState(history.state, "", url);
-        renderPager();
+        renderVideoPager();
       }
     } catch {
       if (controller.signal.aborted) return;
@@ -377,19 +385,222 @@ function showVideos(item) {
       message.replaceChildren(retry);
     }
   }
-  renderPager();
+  renderVideoPager();
   loadPage(page);
+}
+
+function renderPager(pager, page, pages, href, loadPage) {
+  pager.replaceChildren();
+  pager.hidden = pages <= 1;
+  if (pages <= 1) return;
+  const numbers = node("span");
+  numbers.className = "page-numbers";
+  function addPage(n, text, label) {
+    const link = node("a", text);
+    link.href = href(n);
+    if (label) {
+      link.title = label;
+      link.setAttribute("aria-label", label);
+    }
+    if (n === page) link.setAttribute("aria-current", "page");
+    if (loadPage) link.onclick = event => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
+      if (n !== page) loadPage(n);
+    };
+    if (text === "上一页" || text === "下一页") {
+      link.rel = n < page ? "prev" : "next";
+      pager.append(link);
+    } else numbers.append(link);
+  }
+  if (page > 1) addPage(page - 1, "上一页");
+  pager.append(numbers);
+  const first = Math.max(2, Math.min(page - 1, pages - 3));
+  const last = Math.min(pages - 1, first + 2);
+  for (let n = 1; n <= pages; n++) {
+    if (n === 1 || n === pages || (n >= first && n <= last)) addPage(n, n);
+    else if (n === first - 1 || n === last + 1) {
+      const target = n < page ? Math.max(2, page - 5) : Math.min(pages - 1, page + 5);
+      if (n === 2 || n === pages - 1) addPage(n, n);
+      else addPage(target, "…", "跳到第" + target + "页");
+    }
+  }
+  if (page < pages) addPage(page + 1, "下一页");
+  if (pages <= 5) return;
+  const jump = node("form");
+  jump.className = "page-jump";
+  const input = node("input");
+  input.type = "number";
+  input.inputMode = "numeric";
+  input.min = 1;
+  input.max = pages;
+  input.required = true;
+  input.value = page;
+  input.setAttribute("aria-label", "目标页码，共" + pages + "页");
+  input.onfocus = () => input.select();
+  const submit = node("button", "跳转");
+  submit.type = "submit";
+  jump.append("到第", input, "页", submit);
+  jump.onsubmit = event => {
+    event.preventDefault();
+    const target = input.valueAsNumber;
+    if (target === page) return;
+    if (loadPage) loadPage(target);
+    else location.href = href(target);
+  };
+  pager.append(jump);
+}
+
+function showRecording(record, page) {
+  const back = node("a", "← 返回录播清单");
+  back.className = "gallery-back";
+  back.href = "#recordings/" + page;
+  back.onclick = event => {
+    if (!plainClick(event) || !history.state?.fromArchive) return;
+    event.preventDefault();
+    history.back();
+  };
+  const heading = node("h1");
+  const title = recordingLink(record.bvid);
+  title.textContent = record.title;
+  title.title = "在新标签页打开录播";
+  heading.append(title);
+  const entries = Object.entries(record.outfits).sort(([, a], [, b]) => {
+    if (!a || !b) return Number(!a) - Number(!b);
+    return a[0] - b[0] || a[1] - b[1];
+  });
+  const list = node("ul");
+  list.className = "recording-outfits";
+  for (const [id, point] of entries) {
+    const outfit = outfitById.get(id);
+    const item = node("li");
+    item.style.setProperty("--theme", themeColors[outfit.member]);
+    const link = recordingLink(record.bvid, point);
+    const image = node("img");
+    image.alt = "";
+    image.width = 320;
+    image.height = 360;
+    image.loading = "lazy";
+    setPreview(image, outfit);
+    link.append(image, node("small", names[outfit.member]), outfit.name,
+      node("small", point ? pointLabel(point) : "打开录播 ↗"));
+    item.append(link);
+    list.append(item);
+  }
+  document.title = record.title + " | 录播清单";
+  recordings.replaceChildren(back, heading,
+    node("p", record.up + " · " + record.date.slice(0, 10) + " · " + entries.length + " 款服装"), list);
+}
+
+function archiveMatches(record, terms, from, to) {
+  const date = record.date.slice(0, 10);
+  if ((from && date < from) || (to && date > to)) return false;
+  if (!terms.length) return true;
+  const text = (record.title + " " + record.bvid).toLowerCase();
+  return terms.every(term => text.includes(term));
+}
+
+async function showArchive(route = "") {
+  if (!archive) {
+    const controller = new AbortController();
+    pending = controller;
+    recordings.replaceChildren(node("p", "加载中…"));
+    try {
+      const response = await fetch("media/recordings.json" + assetVersion, {signal: controller.signal});
+      if (!response.ok) throw Error("录播加载失败");
+      const records = await response.json();
+      if (controller.signal.aborted) return;
+      archive = records;
+    } catch {
+      if (controller.signal.aborted) return;
+      const retry = node("button", "加载失败，点击重试");
+      retry.onclick = () => showArchive(route);
+      recordings.replaceChildren(retry);
+      return;
+    }
+  }
+  const size = Number(videos.querySelector("#pager").dataset.pageSize);
+  const index = archive.findIndex(record => record.bvid === route);
+  if (index >= 0) {
+    showRecording(archive[index], Math.floor(index / size) + 1);
+    return;
+  }
+  const [number, query] = route.split("?");
+  const params = new URLSearchParams(query);
+  const filters = node("form");
+  filters.className = "archive-filters";
+  filters.setAttribute("role", "search");
+  function field(key, label, type) {
+    const wrapper = node("label", label);
+    const input = node("input");
+    input.type = type;
+    input.name = key;
+    input.value = params.get(key) || "";
+    wrapper.append(input);
+    filters.append(wrapper);
+    return input;
+  }
+  const search = field("q", "关键词", "search");
+  search.placeholder = "录播标题或BV号";
+  const from = field("from", "投稿日期从", "date");
+  const to = field("to", "至", "date");
+  const clear = node("button", "清空筛选");
+  clear.type = "button";
+  filters.append(clear);
+  const summary = node("p");
+  summary.setAttribute("aria-live", "polite");
+  const list = node("ul");
+  list.className = "video-grid";
+  const pager = node("div");
+  pager.className = "pager";
+  pager.setAttribute("role", "navigation");
+  pager.setAttribute("aria-label", "录播清单分页");
+  function render(requested, updateUrl) {
+    const filters = new URLSearchParams();
+    for (const input of [search, from, to]) {
+      if (input.value.trim()) filters.set(input.name, input.value.trim());
+    }
+    const href = n => "#recordings/" + n + (filters.size ? "?" + filters : "");
+    if (updateUrl) history.replaceState({}, "", href(1));
+    const terms = search.value.toLowerCase().match(/\S+/g) || [];
+    const matches = archive.filter(r => archiveMatches(r, terms, from.value, to.value));
+    const pages = Math.max(1, Math.ceil(matches.length / size));
+    const page = Math.min(pages, Math.max(1, Math.floor(Number(requested)) || 1));
+    summary.textContent = matches.length
+      ? "共 " + format.format(matches.length) + " 场 · 第 " + page + " / " + pages + " 页"
+      : from.value && to.value && from.value > to.value
+        ? "开始日期不能晚于结束日期" : "没有符合条件的录播，请调整关键词或日期。";
+    list.replaceChildren(...matches.slice((page - 1) * size, page * size).map(r => videoCard(r, true)));
+    renderPager(pager, page, pages, href);
+  }
+  filters.oninput = () => render(1, true);
+  filters.onsubmit = event => event.preventDefault();
+  clear.onclick = () => {
+    search.value = from.value = to.value = "";
+    render(1, true);
+    search.focus();
+  };
+  recordings.replaceChildren(node("h1", "录播清单"), filters, summary, list, pager);
+  render(number, false);
+  main.scrollTop = history.state?.archiveTop || 0;
 }
 
 function navigate() {
   const id = location.hash.slice(1);
-  const page = id === "dataset" ? dataset : id === "gallery" || Object.hasOwn(names, id) ? gallery : home;
+  const [sectionId, route] = id.split("/");
+  const page = sectionId === "recordings" ? recordings
+    : id === "dataset" ? dataset : id === "gallery" || Object.hasOwn(names, id) ? gallery : home;
   for (const section of sections) section.hidden = section !== page;
   for (const link of document.querySelectorAll("nav a.home")) {
     if (link.hash === "#" + page.id) {
       link.setAttribute("aria-current", "page");
       document.title = "asoul_vision · " + link.textContent;
     } else link.removeAttribute("aria-current");
+  }
+  if (page === recordings) {
+    main.scrollTop = 0;
+    showArchive(route);
+    return;
   }
   // 图鉴在清单加载后才有高度，浏览器后退时要等到这里再恢复滚动位置。
   if (page === gallery && history.state?.galleryTop != null) main.scrollTop = history.state.galleryTop;
@@ -401,6 +612,7 @@ async function start() {
   const response = await fetch("media/catalog.json" + assetVersion);
   if (!response.ok) throw Error("图鉴加载失败");
   const data = await response.json();
+  for (const item of data.outfits) outfitById.set(item.id, item);
   const current = data.outfits.find(item => item.id === document.body.dataset.outfit);
   if (current) {
     showVideos(current);

@@ -55,6 +55,7 @@ def public_catalog():
 
 def recording_pages(outfits):
     videos = {item["id"]: [] for item in outfits}
+    archive = []
     seen = set()
     records = json.loads((SITE / "recordings.json").read_text("utf8"))
     for record in records:
@@ -70,10 +71,13 @@ def recording_pages(outfits):
         # Older lists contain outfit IDs only. New records map each ID to a timestamp.
         if not isinstance(points, (dict, list)):
             raise ValueError(f"Invalid outfit list for {bvid}")
+        # Only publish the fields used by the two views.
+        summary = dict(bvid=bvid, title=record["title"], up=record["up"], date=date)
+        archive.append(dict(summary, outfits=points if isinstance(points, dict) else dict.fromkeys(points)))
         for key in dict.fromkeys(points):
             if key not in videos:
                 raise ValueError(f"Unknown outfit {key} for {bvid}")
-            entry = dict(bvid=bvid, title=record["title"], up=record["up"], date=date)
+            entry = summary.copy()
             if isinstance(points, dict):
                 point = points[key]
                 if not isinstance(point, list) or len(point) != 2:
@@ -85,7 +89,8 @@ def recording_pages(outfits):
             videos[key].append(entry)
     for entries in videos.values():
         entries.sort(key=lambda entry: entry["date"], reverse=True)
-    return videos
+    archive.sort(key=lambda record: record["date"], reverse=True)
+    return videos, archive
 
 
 def encode_json(data):
@@ -106,7 +111,8 @@ def write_pages(staging):
     for name in ASSETS:
         write(name, (SITE / name).read_bytes())
 
-    videos = recording_pages(catalog["outfits"])
+    videos, archive = recording_pages(catalog["outfits"])
+    write("media/recordings.json", encode_json(archive))
     for item in catalog["outfits"]:
         key = item["id"]
         item["route"] = key

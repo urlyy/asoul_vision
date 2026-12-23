@@ -1,5 +1,5 @@
 ---
-name: bili-download-cli
+name: bili-download
 description: 用 B 站 BV 号或视频链接查询分 P，按需扫码登录，并下载当前可用的最高画质视频、纯音频或字幕到用户指定的目录。
 ---
 

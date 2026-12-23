@@ -27,9 +27,9 @@
   <aside aria-label="网站导航">
     <div class="links">
       <a class="logo" href="#home" title="返回首页">
-        <img src="logo.png" width="52" height="52" alt="asoul_vision 首页">
+        <img src="logo.png" width="52" height="52" alt="asoul_vision首页">
       </a>
-      <a class="download" href="https://github.com/urlyy/asoul_vision/releases/latest" target="_blank" rel="noopener" aria-label="从 GitHub 下载">
+      <a class="download" href="https://github.com/urlyy/asoul_vision/releases/latest" target="_blank" rel="noopener" aria-label="从GitHub下载">
         下载 <img src="github.svg" width="16" height="16" alt="">
       </a>
     </div>
@@ -37,6 +37,7 @@
       <a class="home" href="#home">项目介绍</a>
       <a class="home" href="#dataset">数据集说明</a>
       <a class="home" href="#gallery">服装图鉴</a>
+      <a class="home" href="#recordings">录播清单</a>
     </nav>
   </aside>
   <main id="content">
@@ -62,23 +63,24 @@
         </figure>
       </div>
       <div class="project-guide">
-        <section><h2>安装</h2><p>Windows 建议下载 Full 版，首次识别需要联网。Windows Lite 版需另配模型。Mac 版已包含模型和运行环境。</p></section>
-        <section><h2>使用</h2><p>选好显示器，点击「开启识别」。最小化窗口后，识别仍在后台运行。Mac 首次使用需允许录制屏幕。</p></section>
+        <section><h2>安装</h2><p>Windows建议下载Full版，首次识别需要联网。Windows Lite版需另配模型。Mac版已包含模型和运行环境。</p></section>
+        <section><h2>使用</h2><p>选好显示器，点击「开启识别」。最小化窗口后，识别仍在后台运行。Mac首次使用需允许录制屏幕。</p></section>
       </div>
     </article>
     <section id="dataset" class="intro" hidden>
       <h1>共 <strong id="image-total"></strong> 张图</h1>
       <p id="coverage"></p>
-      <p class="method">用微调后的 YOLO26 检测人物，用 DINOv3 识别成员和衣款，再由人工核对标注。</p>
+      <p class="method">用微调后的YOLO26检测人物，用DINOv3识别成员和衣款，再由人工核对标注。</p>
       <p class="method">数据集暂不开源。如有使用需求，欢迎联系我。</p>
     </section>
     <div id="gallery" hidden>
       <div class="gallery-hint">
-        <div>点击衣款查看录播，点击标题或时间即可在新标签页跳到对应画面。</div>
+        <div>点击衣款查看录播，点击标题或时间即可在新标签页跳到对应画面。没有逐一复核，可能有少量错误。</div>
         <div>按上半身服装区分衣款，只换下装仍算同一款。</div>
-        <div>欢迎对衣款名称提出建议。</div>
+        <div>欢迎对衣款名称提出修改建议。</div>
       </div>
     </div>
+    <section id="recordings" hidden></section>
     <section id="videos" hidden>
       <a class="gallery-back" href="#gallery">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -92,7 +94,7 @@
       </header>
       <ul class="video-grid" aria-label="相关录播"></ul>
       <p class="empty" hidden>暂未收录这款衣服的录播。</p>
-      <div id="pager" role="navigation" aria-label="录播分页" data-page-size="" hidden></div>
+      <div id="pager" class="pager" role="navigation" aria-label="录播分页" data-page-size="" hidden></div>
     </section>
     <p id="loading-error" role="alert" hidden>页面加载失败，请刷新重试。</p>
   </main>

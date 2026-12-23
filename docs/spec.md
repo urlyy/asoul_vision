@@ -23,11 +23,10 @@
 
 ## 本地预览图鉴
 
-在仓库根目录依次运行以下命令。第一条生成静态页面并打印输出目录，第二条启动本地预览服务。
+在仓库根目录运行以下命令。每次启动时会自动执行一次 `--refresh`，重新建站并启动本地预览服务。
 
 ```sh
-uv run asoul site
-uv run python -m http.server 4173 --bind 127.0.0.1 --directory dist/site
+uv run asoul site --serve
 ```
 
 保持终端运行，打开[本地图鉴](http://127.0.0.1:4173/)。预览结束后，在终端按 `Ctrl+C` 停止服务。

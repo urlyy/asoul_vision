@@ -121,6 +121,7 @@ class TemporaryGuideTests(unittest.TestCase):
         self.roster["zv-0001"]["name"] = "改名"
         write(self.catalog, self.roster)
         build_site.build(self.output)
+        self.assertEqual(read(self.output / "media/recordings.json"), [record])
         for key, point in record["outfits"].items():
             (item,) = read(self.output / "media/videos" / key / "1.json")
             self.assertEqual([item["part"], item["seconds"]], point)
@@ -140,7 +141,7 @@ class TemporaryGuideTests(unittest.TestCase):
     def test_recording_pages_omit_covers_and_rebuild(self):
         site, output = self.site, self.output
         keys = tuple(self.roster)
-        assets = {"index.html", *build_site.ASSETS, "media/catalog.json"}
+        assets = {"index.html", *build_site.ASSETS, "media/catalog.json", "media/recordings.json"}
         dates = [f"2026-01-{d:02}" for d in range(1, 13)] + ["2026-01-13T18:00", "2026-01-13T22:00"]
         rows = [
             dict(bvid="BV1xx411c7m" + c, date=date, title="录播 " + c, up="频道", outfits=[keys[0]])
@@ -163,6 +164,9 @@ class TemporaryGuideTests(unittest.TestCase):
         self.assertFalse((output / "review.html").exists())
         self.assertFalse((output / "media/temporary.html").exists())
 
+        archive = read(output / "media/recordings.json")
+        self.assertEqual([r["bvid"] for r in archive], [r["bvid"] for r in reversed(rows)])
+        self.assertEqual(archive[-1]["outfits"], dict.fromkeys(keys[:2]))
         videos = output / "media/videos"
         pages = [json.loads((videos / keys[0] / f"{n}.json").read_text("utf8")) for n in (1, 2)]
         self.assertEqual([len(page) for page in pages], [12, 2])

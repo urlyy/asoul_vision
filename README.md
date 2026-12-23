@@ -91,9 +91,17 @@ uv run asoul video sample.mp4 --start 120 --seconds 5
 
 ## 开发导航
 
+在仓库根目录运行以下命令，预览本地服装图鉴。
+
+```sh
+uv run asoul site --serve
+```
+
+每次启动时会刷新一次图片统计、补齐缺失的缩略图并重新建站。打开[本地图鉴](http://127.0.0.1:4173/) 查看，按 `Ctrl+C` 停止服务。
+
 - [标注自己的图片](docs/annotation.md) · [准备本地数据集](dataset/README.md) · [训练和评测](docs/training.md)。项目数据集暂不公开。
 - [项目结构和常用检查](docs/spec.md) · [本地预览图鉴](docs/spec.md#本地预览图鉴) · [桌面构建与发布](docs/release.md) · [协作说明](AGENTS.md)。
 
-仓库内置两个开发技能。用 [bili-download-cli](.agents/skills/bili-download-cli/SKILL.md) 下载 B 站录播，用 [sloptrim-zh](.agents/skills/sloptrim-zh/SKILL.md) 润色中文文档。
+用 [recording-update](.agents/skills/recording-update/SKILL.md) 扫描、审核并合并新增录播。用 [bili-download](.agents/skills/bili-download/SKILL.md) 下载 B 站录播，用 [sloptrim-zh](.agents/skills/sloptrim-zh/SKILL.md) 润色中文文档。
 
 自有源码采用 [AGPL-3.0-only](LICENSE)，Copyright © 2026 asoul_vision contributors。第三方[模型](docs/models.md)、素材、[标注](dataset/README.md#许可说明)和[字体](site/fonts/OFL.txt)分别遵循各自许可。

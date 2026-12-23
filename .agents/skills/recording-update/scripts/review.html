@@ -1,0 +1,128 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>录播衣款审核</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1900px;padding:28px 3vw;background:#f4f5f7;color:#192633;font:15px/1.55 "Microsoft YaHei",sans-serif}header,nav,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1{font-size:23px;margin:0 auto 0 0}h2{font-size:20px;margin:4px 0 18px}small,#msg,figcaption{color:#617181}progress{accent-color:#007b70;width:170px}nav{margin:22px 0}button,input,select{font:inherit;border:1px solid #d7dde2;background:white;color:inherit;border-radius:8px;padding:8px 14px;max-width:100%}button,select{cursor:pointer}button:hover{border-color:#09857c}button:disabled{opacity:.45;cursor:default}button.on{background:#203747;color:white}article{background:white;border:1px solid #e0e4e9;border-radius:16px;padding:22px;box-shadow:0 5px 20px #12283a05}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}figure{margin:0}figure:only-child{grid-column:1/3}figure img{display:block;width:100%;border-radius:8px;cursor:zoom-in}figcaption{margin:6px 0 18px;text-align:center}strong{font-size:22px}footer{margin-top:18px}.push{margin-left:auto}.ok{background:#007b70;color:white;font-weight:bold;padding:10px 22px}.del{color:#b43838}dialog{max-width:97vw;border:none;padding:6px;background:#14202c;border-radius:10px}dialog::backdrop{background:#08111be8}dialog img{display:block;max-width:94vw;max-height:92vh;cursor:zoom-out}#msg{min-height:25px;margin:10px 0}#msg button{padding:1px 12px;margin-left:12px}#pick{max-width:320px}.tag{color:#006e65;background:#e7f5f2;border-radius:6px;padding:4px 8px}.line{padding:12px;border-bottom:1px solid #eee} @media(max-width:850px){.grid{display:block}article{padding:12px}.push{margin-left:0}}
+figure a{display:block}figure a img{cursor:pointer}figure .row button.push{padding:2px 10px;font-size:13px}figure .row{margin-top:8px}
+</style>
+<header><h1>录播衣款审核</h1><a style="color:#007b70" href="/site-positions.json" download="site-positions.json">导出已确认位置</a><span id="count"></span><progress id="bar"></progress></header>
+<nav><span id="tabs"></span></nav>
+<main>正在读取本地结果…</main><div id="msg" role="status"></div>
+<dialog><img alt="原图"></dialog>
+<script>
+const $=s=>document.querySelector(s),main=$('main'),dlg=$('dialog')
+let d,all=[],mode=0,pos=0,busy=false,undo=null
+function el(p,t,text='',cls=''){let e=document.createElement(t);e.className=cls;e.textContent=text;p.append(e);return e}
+function button(p,t,fn,cls=''){let b=el(p,'button',t,cls);b.onclick=fn;return b}
+function label(id){let x=d.catalog[id];return x?d.members[x.member]+' · '+x.name:id}
+function value(a){return {first:0,status:0,id:a.c.id,...d.flags[a.key]}}
+function note(t){let m=$('#msg');m.textContent=t;if(undo)button(m,'撤销上一步',()=>save(undo.a,undo.old,true))}
+async function save(a,next,back=false){
+ if(busy)return;busy=true
+ const old=value(a)
+ try{
+ let res=await fetch('/edit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:a.key,...next})})
+ if(!res.ok)throw Error()
+ d.flags[a.key]=await res.json()
+ undo=back?null:{a,old}
+ if(back){mode=next.status;pos=list().indexOf(a)}
+ draw();note((back?'已撤销':next.first!==old.first?'已更新网站首图':next.status===2?'已删除':next.status===1?'已确认':'已移回待审核')+'　'+label(next.id)+' · '+a.v.bvid)
+ }catch{note('保存失败，请检查审核服务后重试')}finally{busy=false}
+}
+function list(){return all.filter(a=>value(a).status===mode)}
+function draw(){
+ const cnt=[0,0,0];for(let a of all)cnt[value(a).status]++
+ const empty=d.rows.filter(v=>!v.cards.length)
+ $('#count').textContent='已处理 '+(cnt[1]+cnt[2])+' / '+all.length+' 条'
+ $('#bar').max=all.length||1;$('#bar').value=cnt[1]+cnt[2]
+ let tabs=$('#tabs');tabs.replaceChildren()
+ ;['待审核','已确认','已删除','未识别','未完成'].forEach((t,i)=>button(tabs,t+' '+[...cnt,empty.length,d.missing.length][i],()=>{if(!busy){mode=i;pos=0;draw()}},i===mode?'on':''))
+ main.replaceChildren();let box=el(main,'article')
+ if(mode>=3){let rows=(mode===3?empty:d.missing);for(let v of rows)el(box,'div',v.bvid+'　'+v.title,'line');if(!rows.length)box.textContent='没有匹配的投稿';return}
+ let arr=list();if(!arr.length){box.textContent=mode===0?'待审核衣款已全部处理。':'暂无记录';return}
+ pos=Math.max(0,Math.min(pos,arr.length-1))
+ let a=arr[pos],{v,c}=a,val=value(a)
+ let r=el(box,'div','','row')
+ el(r,'span',v.bvid,'tag');el(r,'small',v.up+' · '+v.date);el(r,'small','命中 '+c.hits+' 帧')
+ button(r,'‹ 上一条',()=>{pos--;draw()},'push').disabled=!pos
+ let jump=el(r,'input');jump.type='number';jump.style.width='81px';jump.min=1;jump.max=arr.length;jump.value=pos+1;jump.onchange=()=>{pos=(Number(jump.value)||1)-1;draw()}
+ el(r,'small','/ '+arr.length)
+ button(r,'下一条 ›',()=>{pos++;draw()}).disabled=pos===arr.length-1
+ el(box,'h2',v.title)
+ let title=el(box,'div','','row');title.style.marginBottom='14px'
+ let name=el(title,'strong',label(val.id));el(title,'small','原识别　'+label(c.id)+'  '+c.id)
+ let grid=el(box,'div','','grid')
+ function shift(first){
+   const draft=$('#pick')?.value
+   save(a,{...val,first},false).then(()=>{
+    if(draft&&draft!==val.id&&$('#pick')){
+      member.value=d.catalog[draft].member;choices();pick.value=draft;preview()
+    }
+   })
+ }
+ for(let [i,f] of c.frames.slice(val.first).entries()){
+ const fig=el(grid,'figure'),link=el(fig,'a'),im=el(link,'img')
+ const stamp='P'+f.page+' · '+new Date(f.part_second*1000).toISOString().slice(11,19)
+ link.href='https://www.bilibili.com/video/'+v.bvid+'/?p='+f.page+'&t='+f.part_second
+ link.target='_blank'
+ link.rel='noopener noreferrer'
+ link.title='在B站播放 '+stamp
+ im.alt=f.label+'截图，'+link.title
+ im.src='/'+f.image
+ const tools=el(fig,'div','','row')
+ el(tools,'small',stamp+' ↗')
+ button(tools,'放大',()=>{dlg.querySelector('img').src=im.src;dlg.showModal()},'push')
+ const caption=el(fig,'figcaption','', 'row')
+ if(i===0){
+  im.style.outline='3px solid #007b70'
+  if(val.first)el(caption,'small','原第 '+(val.first+1)+' 张')
+  if(mode!==2&&val.first+1<c.frames.length)button(caption,'移除首张',()=>shift(val.first+1),'del')
+  if(mode!==2&&val.first)button(caption,'恢复上一张',()=>shift(val.first-1))
+ }
+ }
+ let controls=el(box,'div','','row')
+ if(mode==2){button(controls,'恢复到待审核',()=>save(a,{...val,status:0}),'ok');return}
+ el(controls,'span','改为')
+ let member=el(controls,'select'),pick=el(controls,'select');pick.id='pick'
+ for(let [id,n] of Object.entries(d.members))member.add(new Option(n,id))
+ member.value=d.catalog[val.id].member
+ const taken=new Set(all.filter(o=>o!==a&&o.v===v&&value(o).status!==2).map(o=>value(o).id))
+ function preview(){
+   ok.disabled=!pick.value||taken.has(pick.value)
+   name.textContent=label(pick.value||val.id)
+ }
+ function choices(){
+   const order=new Intl.Collator('zh-CN-u-co-pinyin',{numeric:true})
+   const options=Object.entries(d.catalog)
+     .filter(([,o])=>o.member===member.value)
+     .sort(([,a],[,b])=>order.compare(a.name,b.name))
+   pick.replaceChildren()
+   for(const [id,o] of options){
+     const option=new Option((taken.has(id)?'【已有】':'')+o.name+' · '+id,id)
+     option.disabled=taken.has(id)
+     pick.add(option)
+   }
+   if(member.value===d.catalog[val.id].member&&!taken.has(val.id))pick.value=val.id
+   else {
+     const empty=new Option(options.some(([id])=>!taken.has(id))?'请选择衣款':'该成员衣款均已有','')
+     empty.disabled=true
+     pick.prepend(empty)
+     pick.value=''
+   }
+   preview()
+ }
+ member.onchange=choices;pick.onchange=preview
+ let foot=el(box,'footer')
+ button(foot,'删除本条',()=>save(a,{...val,status:2}),'del')
+ if(mode===1)button(foot,'移回待审核',()=>save(a,{...val,status:0}))
+ el(foot,'small','点图跳转B站 · ← → 切换 · Enter 确认','push')
+ let ok=button(foot,mode===1?'保存修改':'确认并下一条',()=>save(a,{...val,id:pick.value,status:1}),'ok');ok.id='ok'
+ choices()
+}
+dlg.onclick=()=>dlg.close()
+
+document.onkeydown=e=>{
+ if(!d||busy||dlg.open||e.repeat||e.target.matches('input,select,button'))return
+ if(e.key==='Enter')$('#ok')?.click()
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){pos+=e.key==='ArrowLeft'?-1:1;draw()}
+}
+fetch('/data').then(r=>r.json()).then(data=>{d=data;all=d.rows.flatMap(v=>v.cards.map(c=>({v,c,key:v.bvid+'/'+c.id})));draw()}).catch(()=>main.textContent='无法读取结果，请重新启动审核服务')
+</script></html>

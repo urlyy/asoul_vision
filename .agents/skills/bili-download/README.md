@@ -1,12 +1,12 @@
 # B 站下载技能
 
-在 Codex 中用 `$bili-download-cli` 查询 B 站视频的分 P，下载当前账号可用的最高画质视频、纯音频或字幕。视频不含弹幕。
+在 Codex 中用 `$bili-download` 查询 B 站视频的分 P，下载当前账号可用的最高画质视频、纯音频或字幕。视频不含弹幕。
 
 ## 在 Codex 中使用
 
 在项目聊天里发送类似下面的请求，替换链接和保存目录。
 
-> 用 `$bili-download-cli` 把 https://www.bilibili.com/video/BV1Zs411o7Ee/ 的第 2 P 下载到 `E:\视频\bili`。用我的 B 站账号扫码登录，选择当前账号可用的最高画质。
+> 用 `$bili-download` 把 https://www.bilibili.com/video/BV1Zs411o7Ee/ 的第 2 P 下载到 `E:\视频\bili`。用我的 B 站账号扫码登录，选择当前账号可用的最高画质。
 
 只知道 BV 号也可以直接提供。多 P 视频未指定分 P 时，Codex 会先列出分 P 供你选择。只想查看可下载的内容时，可以直接让它列出视频、音频和字幕选项。
 
