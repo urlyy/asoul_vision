@@ -22,7 +22,7 @@ body {
   margin: 0;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: clamp(182px, 16.5vw, 244px) minmax(0, 1fr);
+  grid-template-columns: clamp(216px, 16.5vw, 244px) minmax(0, 1fr);
   background: var(--page);
   color: var(--ink);
   font: 15px/1.55 var(--site-font);
@@ -45,16 +45,23 @@ a:focus-visible, .pager a:focus-visible {
 .links {
   min-height: 80px;
   padding: 12px 17px;
-  display: flex;
-  align-items: center;
+  display: grid;
   gap: 9px;
   border-bottom: 1px solid var(--divider);
 }
 
-.logo { border-radius: 6px; }
-.logo img { display: block; object-fit: contain; }
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  font: 700 16px/1.3 var(--site-font);
+  border-radius: 6px;
+}
+.logo img { display: block; width: 40px; height: 40px; object-fit: contain; }
 .download {
   display: inline-flex;
+  justify-content: center;
   align-items: center;
   gap: 7px;
   padding: 7px 10px;
@@ -483,12 +490,13 @@ main { min-width: 0; overflow-y: auto; padding: clamp(18px, 4vw, 70px); }
 
 @media (min-width: 1200px) {
   body {
-    grid-template-columns: clamp(230px, 16.5vw, 305px) minmax(0, 1fr);
+    grid-template-columns: clamp(268px, 16.5vw, 305px) minmax(0, 1fr);
     font-size: 18.75px;
   }
 
   .links { min-height: 100px; padding: 15px 21px; gap: 11px; }
-  .logo img { width: 65px; height: 65px; }
+  .logo { font-size: clamp(19px, 1.2vw, 23px); }
+  .logo img { width: 52px; height: 52px; }
   .download { padding: 9px 12px; font-size: 15px; }
   .download img { width: 18px; height: 18px; }
   nav { padding: 25px 16px 30px; }
@@ -522,7 +530,8 @@ main { min-width: 0; overflow-y: auto; padding: clamp(18px, 4vw, 70px); }
 @media (max-width: 700px), (max-height: 470px) {
   body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   aside { z-index: 2; border: 0; border-bottom: 1px solid var(--divider); }
-  .links { min-height: 0; justify-content: space-between; padding: 5px 14px 0; border: 0; }
+  .links { display: flex; align-items: center; min-height: 0; justify-content: space-between; padding: 5px 14px 0; border: 0; }
+  .logo { font-size: 17px; }
   .logo img { width: 36px; height: 36px; }
   .download { padding: 4px 9px; gap: 5px; font-size: 12px; }
   nav {
