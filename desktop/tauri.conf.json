@@ -1,6 +1,6 @@
 {
   "productName": "asoul_vision",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "identifier": "io.github.urlyy.asoul-vision",
   "build": {
     "frontendDist": "ui"

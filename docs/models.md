@@ -1,6 +1,8 @@
 # 当前模型
 
-[魔搭 v1.0.0](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0) 提供完整的运行文件和清单。三份分类模型适用 [DINOv3 许可](DINOv3-LICENSE.md)，两份检测模型和项目代码适用 [AGPL-3.0](../LICENSE)。桌面版在 `runtime/` 中附带两份许可。
+[魔搭 v1.1.0](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.1.0) 提供 148 款服装的识别模型和清单。Lite 用户请按[下载说明](modelscope.md)选择与安装包匹配的目录。两份检测器沿用 v1.0.0 的权重，三份分类器和复核策略已更新。详见[整帧评测](evaluation.md)。
+
+三份分类模型适用 [DINOv3 许可](DINOv3-LICENSE.md)，两份检测模型和项目代码适用 [AGPL-3.0](../LICENSE)。桌面版在 `runtime/` 中附带两份许可。
 
 [运行清单](../models/manifest.json)记录了下列六个文件的 SHA-256 和字节数。切换模型时，使用 [训练与验收](training.md) 中的 `promote` 命令整体更换。`uv run asoul models verify` 会核对各文件和三路分类模型与策略之间的对应关系。
 
@@ -10,13 +12,15 @@
 | --- | --- |
 | `person-yolo26n.onnx` | 人物主检测，长边 640；补检时复用同一权重以 960 运行 |
 | `person-yolo26s.onnx` | 复查弱候选，补充漏检 |
-| `member-outfit-dinov3.onnx` | ViT-B/16 联合识别成员和衣款，同时判断是否应过滤该框 |
-| `member-outfit-review.onnx` | ViT-L/16 复核与前五候选的成对比较 |
+| `member-outfit-dinov3.onnx` | ViT-B/16 联合识别成员和衣款 |
+| `member-outfit-review.onnx` | ViT-L/16 复核低置信度或疑似陌生人物的结果 |
 | `member-outfit-visibility.onnx` | 根据局部可见细节复核拒识的人物 |
 | `review-policy.json` | 决策阈值、陌生样本系数、易混对与分类权重校验值 |
 
 检测器源自 [Ultralytics YOLO26](https://huggingface.co/Ultralytics/YOLO26)。衣款模型使用 Meta DINOv3 [ViT-B/16](https://huggingface.co/facebook/dinov3-vitb16-pretrain-lvd1689m) 和 [ViT-L/16](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m)。模型用成员和衣款 ID 表示类别。程序显示的衣款名取自[统一目录](../catalog/outfits.json)。新增类别需要重新训练。具体分支调用顺序见[推理说明](inference.md)。
 
-1.0 版沿用两份检测权重，重新训练衣款主分类、复核和局部可见性模型。主分类器元数据中的 `outfit_adapter=ridge-v1` 表示存在第二路输出。每个框包含与类别一一对应的分数修正量和最后一列接收分数。1.0 版的修正量均为零，仅用接收分数过滤非目标。移植推理代码时要保留两路输出和原框顺序。只使用第一路会绕过这项过滤。
+v1.1.0 主分类器使用单路输出，复核模型沿用校准后的 ViT-L/16，未启用额外的成对修正。
+
+兼容 v1.0.0 时要检查模型元数据。主分类器元数据中的 `outfit_adapter=ridge-v1` 表示存在第二路输出。每个框包含与类别一一对应的分数修正量和最后一列接收分数。1.0 版的修正量均为零，仅用接收分数过滤非目标。移植推理代码时要保留两路输出和原框顺序。只使用第一路会绕过这项过滤。
 
 标注台可选用 [SAM 2.1 Hiera Tiny ONNX](https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX) 的编码器和解码器，下载到 `models/sam/`。这两个文件只用于标注。桌面安装包和正式模型目录均不包含它们。分发前分别核对各上游模型许可与署名要求。

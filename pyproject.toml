@@ -1,7 +1,7 @@
 [project]
 name = "asoul_vision"
 license = "AGPL-3.0-only"
-version = "1.0.0"
+version = "1.1.0"
 description = "Local character and outfit recognition for Zhijiang livestreams"
 requires-python = ">=3.12,<3.13"
 dependencies = [

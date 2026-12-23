@@ -1,12 +1,17 @@
 # 魔搭模型下载与发布
 
-Full 版已内置模型。
+Full 版已内置模型。Lite 请先核对安装包的版本号，再选择对应目录。跨版本混用文件会导致校验失败。
 
-## Lite 用户
+| 安装包 | 模型下载 | 支持衣款 |
+| --- | --- | --- |
+| 1.1.0 | [魔搭 v1.1.0](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.1.0) | 148 款，新增思诺「怪盗-紫」 |
+| 1.0.0 | [魔搭 v1.0.0](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0) | 147 款 |
 
-1. 在 Lite 版中点击「打开 models 文件夹」。
-2. 下载[魔搭 v1.0.0 目录](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0)里的**所有文件**（约 613 MB），全部复制到刚打开的 `models` 文件夹。
-3. 重新开启识别。Lite 会用安装包内置的清单校验模型。
+## Lite 安装方法
+
+1. 点击「打开 models 文件夹」。
+2. 从对应目录下载五个 ONNX 文件和 `review-policy.json`，直接放到打开的文件夹里，不要多套一层目录。六个文件合计约 611 MB。
+3. 重新开启识别。Lite 会用安装包内置的清单校验文件。远端的 `manifest.json` 供手动核对，无需复制。
 
 复制后的安装目录如下。
 
@@ -15,8 +20,6 @@ Full 版已内置模型。
 ├── asoul_vision.exe
 ├── runtime/
 └── models/
-    ├── LICENSE
-    ├── manifest.json
     ├── person-yolo26n.onnx
     ├── person-yolo26s.onnx
     ├── member-outfit-dinov3.onnx
@@ -25,13 +28,13 @@ Full 版已内置模型。
     └── review-policy.json
 ```
 
-已安装 uv 的用户也可以用 [ModelScope Hub CLI](https://pypi.org/project/modelscope-hub/0.7.3/) 下载。以下以 1.0.0 为例，其他版本请替换命令中的版本目录。
+已安装 uv 的用户也可以用 [ModelScope Hub CLI](https://pypi.org/project/modelscope-hub/0.7.3/) 下载。以下以 1.1.0 为例，其他版本请替换命令中的版本目录。
 
 ```sh
-uvx --default-index https://pypi.org/simple --from modelscope-hub==0.7.3 ms-hub download urlyydesu/asoul_vision v1.0.0/person-yolo26n.onnx v1.0.0/person-yolo26s.onnx v1.0.0/member-outfit-dinov3.onnx v1.0.0/member-outfit-review.onnx v1.0.0/member-outfit-visibility.onnx v1.0.0/review-policy.json v1.0.0/manifest.json v1.0.0/LICENSE --revision master --local-dir download
+uvx --default-index https://pypi.org/simple --from modelscope-hub==0.7.3 ms-hub download urlyydesu/asoul_vision v1.1.0/person-yolo26n.onnx v1.1.0/person-yolo26s.onnx v1.1.0/member-outfit-dinov3.onnx v1.1.0/member-outfit-review.onnx v1.1.0/member-outfit-visibility.onnx v1.1.0/review-policy.json --revision master --local-dir download
 ```
 
-命令会保留子目录。将 `download/v1.0.0/` 内的所有文件复制到安装目录的 `models/` 即可。
+命令会保留子目录。将 `download/v1.1.0/` 内的所有文件复制到安装目录的 `models/` 即可。
 
 ## 源码环境与 CI
 
@@ -59,4 +62,4 @@ python tools/modelscope_models.py
 python tools/modelscope_models.py --upload
 ```
 
-工具创建临时目录，只复制六个已校验的文件和同份 `manifest.json`，再次核验后调用 `ms-hub upload`。模型仓库的 `master` 分支按版本分目录保存，各版本的下载链接形如 `https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.0.0`。请勿在同一版本目录内换用其他权重，以免已发布的安装包校验失败。
+工具创建临时目录，只复制六个已校验的文件和同份 `manifest.json`，再次核验后调用 `ms-hub upload`。模型仓库的 `master` 分支按版本分目录保存，各版本的下载链接形如 `https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.1.0`。上传后在空目录执行 `python tools/modelscope_models.py --download --model-dir runs/modelscope-check`，另行比对远端与本地的 `manifest.json`。请勿在同一版本目录内换用其他权重，以免已发布的安装包校验失败。
