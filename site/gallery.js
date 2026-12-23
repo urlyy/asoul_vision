@@ -261,6 +261,8 @@ function recordingLink(bvid, point) {
     const [part, seconds] = point;
     if (part > 1) url.searchParams.set("p", part);
     url.searchParams.set("t", seconds);
+    // Bilibili's mobile handoff uses milliseconds, while the web player uses seconds.
+    url.searchParams.set("start_progress", seconds * 1000);
   }
   link.href = url.href;
   link.target = "_blank";
@@ -397,6 +399,7 @@ function renderPager(pager, page, pages, href, loadPage) {
   if (pages <= 1) return;
   const numbers = node("span");
   numbers.className = "page-numbers";
+  const compactStart = Math.max(1, Math.min(page - 1, pages - 2));
   function addPage(n, text, label) {
     const link = node("a", text);
     link.href = href(n);
@@ -413,7 +416,11 @@ function renderPager(pager, page, pages, href, loadPage) {
     if (text === "上一页" || text === "下一页") {
       link.rel = n < page ? "prev" : "next";
       pager.append(link);
-    } else numbers.append(link);
+    } else {
+      // Keep three consecutive numbers around the current page on narrow screens.
+      if (pages > 5 && (label || n < compactStart || n > compactStart + 2)) link.className = "wide-page";
+      numbers.append(link);
+    }
   }
   if (page > 1) addPage(page - 1, "上一页");
   pager.append(numbers);

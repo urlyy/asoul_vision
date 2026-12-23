@@ -590,7 +590,7 @@ main:has(:is(#recordings, #videos):not([hidden]) .pager:not([hidden])) {
 @media (max-width: 600px), (min-width: 701px) and (max-width: 790px) {
   :is(#recordings, #videos) .pager { grid-template-columns: 56px minmax(0, 1fr) 56px; }
   :is(#recordings, #videos) .pager a { padding: 7px 3px; font-size: 14px; }
-  :is(#recordings, #videos) .page-numbers a:not([aria-current], :first-child, :last-child) { display: none; }
+  :is(#recordings, #videos) .page-numbers .wide-page { display: none; }
 }
 .archive-filters {
   display: flex;
@@ -615,8 +615,12 @@ main:has(:is(#recordings, #videos):not([hidden]) .pager:not([hidden])) {
 .archive-filters :focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
 @media (max-width: 650px) {
   .archive-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .archive-filters label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
   .archive-filters label:first-child { grid-column: 1 / -1; }
-  .archive-filters input { width: 100%; padding: 0 6px; }
+  .archive-filters input { width: 100%; max-width: 100%; padding: 0 6px; }
+}
+@media (max-width: 390px) {
+  .archive-filters { grid-template-columns: minmax(0, 1fr); }
 }
 #recordings h1 { margin: 0; font-size: clamp(23px, 2.1vw, 34px); overflow-wrap: anywhere; }
 #recordings p { margin: 6px 0 24px; color: var(--muted); }
