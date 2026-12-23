@@ -9,9 +9,24 @@ from asoul_vision.catalog import MEMBERS
 
 catalog = read(ROOT / "catalog/outfits.json")
 lock = threading.Lock()
-rows = [read(result(j)) for j in jobs() if result(j).exists()]
-missing = [j for j in jobs() if not result(j).exists()]
-frames = {v["bvid"] + "/" + c["id"]: c["frames"] for v in rows for c in v["cards"]}
+frames = {}
+
+
+def snapshot():
+    global frames
+    # Results appear atomically while recognition continues.
+    rows, missing = [], []
+    for job in jobs():
+        path = result(job)
+        if not path.exists():
+            missing.append(job)
+            continue
+        row = read(path)
+        if row["bvid"] != job["bvid"]:
+            raise ValueError(path)
+        rows.append(row)
+    frames = {v["bvid"] + "/" + c["id"]: c["frames"] for v in rows for c in v["cards"]}
+    return rows, missing
 
 
 def decisions():
@@ -39,10 +54,12 @@ class Handler(BaseHTTPRequestHandler):
             )
         if self.path == "/site-positions.json":
             with lock:
+                rows, _ = snapshot()
                 flags = decisions()
             return self.reply(positions(rows, flags))
         if self.path == "/data":
             with lock:
+                rows, missing = snapshot()
                 flags = decisions()
             return self.reply(
                 dict(

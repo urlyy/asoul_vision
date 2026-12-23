@@ -71,6 +71,8 @@ def recording_pages(outfits):
         # Older lists contain outfit IDs only. New records map each ID to a timestamp.
         if not isinstance(points, (dict, list)):
             raise ValueError(f"Invalid outfit list for {bvid}")
+        if not points:
+            raise ValueError(f"Recording has no confirmed outfits: {bvid}")
         # Only publish the fields used by the two views.
         summary = dict(bvid=bvid, title=record["title"], up=record["up"], date=date)
         archive.append(dict(summary, outfits=points if isinstance(points, dict) else dict.fromkeys(points)))

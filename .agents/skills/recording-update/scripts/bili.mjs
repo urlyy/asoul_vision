@@ -41,6 +41,18 @@ async function request([action,bvid,cid]){
   const signal=AbortSignal.timeout(7200000)
   const {client,uid}=await connect(signal)
   if(action==='scan') return scan(client,Number(bvid))
+  if(action==='index'){
+    const {mid,series_id,keyword,pn}=JSON.parse(bvid)
+    const ps=30
+    if(series_id){
+      const query=new URLSearchParams({mid,series_id,pn,ps,sort:'desc'})
+      const {archives,page}=await client.video.request.get('https://api.bilibili.com/x/series/archives?'+query)
+      return {page:{pn:page.num,ps:page.size,count:page.total},list:{vlist:archives.map(
+        ({bvid,title,pubdate,upMid})=>({bvid,title,created:pubdate,mid:upMid}))}}
+    }
+    const {page,list}=await client.user.getVideos({mid,keyword,pn:String(pn),ps:String(ps)},true)
+    return {page,list:{vlist:list.vlist.map(({bvid,title,created,mid})=>({bvid,title,created,mid}))}}
+  }
   if(action==='parts') return (await getVideo(client,bvid)).parts
   if(action!=='video'||!/^BV\w{10}$/.test(bvid)||!/^\d+$/.test(cid)) throw Error('参数错误')
   if(!uid) throw Error('请先通过 bili-download 登录')

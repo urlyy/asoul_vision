@@ -35,7 +35,19 @@ def parts_for(bv, request):
         for p in parts
     ):
         raise ValueError("无效分P " + bv)
-    return [p for p in parts if "弹幕" not in p["title"]] or parts
+    content = [
+        p for p in parts
+        if p["duration"] > 30 or not (
+            "防撞" in p["title"] or p["title"].strip() in {"❤", "❤v❤", "❤️", "♥"}
+        )
+    ]
+    if not content:
+        raise ValueError("只有防撞或片尾，需核对 " + bv)
+    clean = [p for p in content if "弹幕" not in p["title"] or "无弹幕" in p["title"]]
+    # An unlabelled bumper (sometimes just a heart) is not a clean recording.
+    if any(p["duration"] > 900 for p in content) and all(p["duration"] <= 30 for p in clean):
+        return [p for p in content if p["duration"] > 30]
+    return clean or content
 
 
 def remember(hits, row):
@@ -86,17 +98,52 @@ def gallery(bv, hits, cache):
     return cards
 
 
-def sample_ticks(start, end, interval):
-    first = max(600, start + (-start % interval))
-    return range(first, end, interval)
+def sample_ticks(start, end, interval, duration):
+    begin, limit = (600, duration - 300) if duration > 900 else (0, duration)
+    first = max(begin, start + (-start % interval))
+    return range(first, min(end, limit), interval)
+
+
+def part_ticks(bv, part, start, duration, interval):
+    ticks = sample_ticks(start, start + part["duration"], interval, duration)
+    if not ticks or ticks[-1] - start != part["duration"] - 1:
+        return ticks
+    # The integer duration may include a final fraction of audio beyond the video.
+    video = Path(f"{bv}-{part['cid']}.m4s")
+    marker = out / f"{bv}-{part['cid']}.duration"
+    if video.exists() and not marker.exists():
+        value = sp.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=duration", "-of", "csv=p=0", str(video),
+        ]).strip()
+        if value and value != b"N/A":
+            write(marker, value)
+    if marker.exists():
+        actual = float(marker.read_bytes())
+        last = ticks[-1] - start
+        if last < actual <= last + 0.5 and video.exists():
+            checkpoint = out / f"{bv}-P{part['page']}.jsonl"
+            if checkpoint.exists() and checkpoint.read_bytes().count(b"\n") >= len(ticks):
+                return ticks
+            # The last frame can start before the tick and extend past it.
+            pts = sp.check_output([
+                "ffprobe", "-v", "error", "-read_intervals", f"{max(0, last - 2)}%",
+                "-select_streams", "v:0", "-show_entries", "packet=pts_time",
+                "-of", "csv=p=0", str(video),
+            ]).splitlines()
+            end = max((float(v) for v in pts if v and v != b"N/A"), default=actual)
+            if last - 0.5 <= end < last:
+                write(marker, str(end).encode())
+                actual = end
+        if last - 0.5 <= actual <= last:
+            return ticks[:-1]
+    return ticks
 
 
 def process(job, parts, log):
     interval = job["interval_seconds"]
     bv = job["bvid"]
-    end = sum(p["duration"] for p in parts) - 300
-    if end <= 600:
-        raise ValueError("录播时长不超过15分钟，需人工检查")
+    duration = sum(p["duration"] for p in parts)
     start = 0
     hits = {}
     cache = Path("cache") / bv
@@ -106,7 +153,7 @@ def process(job, parts, log):
         page = p["page"]
         offset = start
         start += p["duration"]
-        ticks = sample_ticks(offset, min(start, end), interval)
+        ticks = part_ticks(bv, p, offset, duration, interval)
         if not ticks:
             continue
         path = out / f"{bv}-P{page}.jsonl"
@@ -239,12 +286,12 @@ def process(job, parts, log):
 def prepare(job, request):
     bv = job["bvid"]
     parts = parts_for(bv, request)
-    end = sum(p["duration"] for p in parts) - 300
+    duration = sum(p["duration"] for p in parts)
     offset = 0
     for p in parts:
         start = offset
         offset += p["duration"]
-        ticks = sample_ticks(start, min(offset, end), job["interval_seconds"])
+        ticks = part_ticks(bv, p, start, duration, job["interval_seconds"])
         if not ticks:
             continue
         path = out / f"{bv}-P{p['page']}.jsonl"

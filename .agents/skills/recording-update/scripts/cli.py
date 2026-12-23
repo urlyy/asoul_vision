@@ -36,9 +36,11 @@ def bili(*args):
 def exclusions():
     tags = read(HERE.parent / "exclude_title.json")
     if not isinstance(tags, list) or not all(
-        isinstance(t, str) and re.fullmatch(r"【[^【】]+】", t) for t in tags
+        isinstance(t, str) and (
+            t in ("向晚", "珈乐", "【突击", "【鸣潮", "【1D", "【归环", "【0D") or re.fullmatch(r"【[^【】]+】", t)
+        ) for t in tags
     ):
-        raise ValueError("exclude_title.json 必须是完整标签列表")
+        raise ValueError("exclude_title.json 含未支持的成员名、标签前缀或不完整标签")
     return tags
 
 
@@ -47,7 +49,7 @@ def partition(batch, tags):
     for job in batch["jobs"] + batch.get("excluded", []):
         target = excluded if any(t in job["title"] for t in tags) else keep
         target.append(job)
-    batch["jobs"] = sorted(keep, key=lambda j: j["pubtime"], reverse=True)
+    batch["jobs"] = sorted(keep, key=lambda j: (j["date"], j.get("pubtime") or 0), reverse=True)
     batch["excluded"] = excluded
     print("标题过滤", len(excluded), "保留", len(keep))
     write(PLAN, json.dumps(batch, ensure_ascii=False, indent=2).encode())
@@ -223,6 +225,10 @@ def main():
     )
     parser.add_argument("--work", type=Path)
     sub = parser.add_subparsers(dest="cmd", required=True)
+    index = sub.add_parser("index", help="按空间投稿、搜索或系列链接分页导出录播清单")
+    index.add_argument("url")
+    index.add_argument("--keyword", help="标题必须包含的完整字串，默认使用链接中的关键词")
+    index.add_argument("--cached-only", action="store_true", help="仅汇总已保存的页")
     sub.add_parser("scan", help="从最新扫到每人第一条已收录BV").add_argument(
         "--pages", type=int, choices=range(1, 6), default=2
     )
@@ -252,15 +258,18 @@ def main():
     work = args.work.resolve()
     if work.is_relative_to(ROOT):
         parser.error("录播工作目录必须在仓库外")
-    if args.cmd == "scan":
+    if args.cmd in ("scan", "index"):
         work.mkdir(parents=True, exist_ok=True)
     if getattr(args, "gpu_lib", None):
         sys.path.insert(1, str(args.gpu_lib.resolve()))
         os.environ["ZV_REQUIRE_CUDA"] = "1"
-    if args.cmd != "scan" and not (work / PLAN).is_file():
+    if args.cmd not in ("scan", "index") and not (work / PLAN).is_file():
         parser.error("未找到批次，请先 scan")
     os.chdir(work)
     sys.path.insert(0, str(ROOT / "src"))
+    if args.cmd == "index":
+        from recording_index import collect
+        return collect(args, bili, exclusions(), read(SITE), write)
     if args.cmd == "scan":
         return scan(args)
     if args.cmd == "filter":

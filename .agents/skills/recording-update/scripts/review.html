@@ -2,6 +2,22 @@
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:1900px;padding:28px 3vw;background:#f4f5f7;color:#192633;font:15px/1.55 "Microsoft YaHei",sans-serif}header,nav,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}h1{font-size:23px;margin:0 auto 0 0}h2{font-size:20px;margin:4px 0 18px}small,#msg,figcaption{color:#617181}progress{accent-color:#007b70;width:170px}nav{margin:22px 0}button,input,select{font:inherit;border:1px solid #d7dde2;background:white;color:inherit;border-radius:8px;padding:8px 14px;max-width:100%}button,select{cursor:pointer}button:hover{border-color:#09857c}button:disabled{opacity:.45;cursor:default}button.on{background:#203747;color:white}article{background:white;border:1px solid #e0e4e9;border-radius:16px;padding:22px;box-shadow:0 5px 20px #12283a05}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}figure{margin:0}figure:only-child{grid-column:1/3}figure img{display:block;width:100%;border-radius:8px;cursor:zoom-in}figcaption{margin:6px 0 18px;text-align:center}strong{font-size:22px}footer{margin-top:18px}.push{margin-left:auto}.ok{background:#007b70;color:white;font-weight:bold;padding:10px 22px}.del{color:#b43838}dialog{max-width:97vw;border:none;padding:6px;background:#14202c;border-radius:10px}dialog::backdrop{background:#08111be8}dialog img{display:block;max-width:94vw;max-height:92vh;cursor:zoom-out}#msg{min-height:25px;margin:10px 0}#msg button{padding:1px 12px;margin-left:12px}#pick{max-width:320px}.tag{color:#006e65;background:#e7f5f2;border-radius:6px;padding:4px 8px}.line{padding:12px;border-bottom:1px solid #eee} @media(max-width:850px){.grid{display:block}article{padding:12px}.push{margin-left:0}}
 figure a{display:block}figure a img{cursor:pointer}figure .row button.push{padding:2px 10px;font-size:13px}figure .row{margin-top:8px}
+.grid{display:grid;grid-auto-flow:column;grid-auto-columns:100%;align-items:start}
+figure:only-child{grid-column:auto}
+figure a{aspect-ratio:16/9;background:#17212b;border-radius:8px}
+figure a img{height:100%;object-fit:contain}
+figcaption.row{min-height:44px;gap:6px}
+figcaption button{padding:6px 8px;font-size:14px}
+article h2{height:1.55em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+article h2:hover{overflow-x:auto}
+article>.row,footer{flex-wrap:nowrap;overflow-x:auto;white-space:nowrap}
+article>.row>* ,footer>*{flex-shrink:0}
+@media(max-width:850px){
+ .grid{grid-template-columns:none;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px;scrollbar-width:none}
+ figure{scroll-snap-align:center}
+ footer small{display:none}
+ footer .ok{margin-left:auto}
+}
 </style>
 <header><h1>录播衣款审核</h1><a style="color:#007b70" href="/site-positions.json" download="site-positions.json">导出已确认位置</a><span id="count"></span><progress id="bar"></progress></header>
 <nav><span id="tabs"></span></nav>
@@ -31,13 +47,17 @@ function list(){return all.filter(a=>value(a).status===mode)}
 function draw(){
  const cnt=[0,0,0];for(let a of all)cnt[value(a).status]++
  const empty=d.rows.filter(v=>!v.cards.length)
- $('#count').textContent='已处理 '+(cnt[1]+cnt[2])+' / '+all.length+' 条'
+ $('#count').textContent='已识别 '+d.rows.length+' / '+(d.rows.length+d.missing.length)+' 场 · 已审 '+(cnt[1]+cnt[2])+' / '+all.length+' 条'
  $('#bar').max=all.length||1;$('#bar').value=cnt[1]+cnt[2]
  let tabs=$('#tabs');tabs.replaceChildren()
  ;['待审核','已确认','已删除','未识别','未完成'].forEach((t,i)=>button(tabs,t+' '+[...cnt,empty.length,d.missing.length][i],()=>{if(!busy){mode=i;pos=0;draw()}},i===mode?'on':''))
  main.replaceChildren();let box=el(main,'article')
- if(mode>=3){let rows=(mode===3?empty:d.missing);for(let v of rows)el(box,'div',v.bvid+'　'+v.title,'line');if(!rows.length)box.textContent='没有匹配的投稿';return}
- let arr=list();if(!arr.length){box.textContent=mode===0?'待审核衣款已全部处理。':'暂无记录';return}
+ if(mode>=3){
+   el(box,'p',mode===3?'未识别到人物和衣款的录播不会入库。':'处理中或需重试的录播，刷新页面查看最新进度。')
+   for(let v of (mode===3?empty:d.missing))el(box,'div',v.bvid+'　'+v.title,'line')
+   return
+ }
+ let arr=list();if(!arr.length){box.textContent=mode===0&&d.missing.length?'当前没有待审核衣款，刷新页面可载入新结果。':mode===0?'待审核衣款已全部处理。':'暂无记录';return}
  pos=Math.max(0,Math.min(pos,arr.length-1))
  let a=arr[pos],{v,c}=a,val=value(a)
  let r=el(box,'div','','row')
@@ -46,7 +66,7 @@ function draw(){
  let jump=el(r,'input');jump.type='number';jump.style.width='81px';jump.min=1;jump.max=arr.length;jump.value=pos+1;jump.onchange=()=>{pos=(Number(jump.value)||1)-1;draw()}
  el(r,'small','/ '+arr.length)
  button(r,'下一条 ›',()=>{pos++;draw()}).disabled=pos===arr.length-1
- el(box,'h2',v.title)
+ el(box,'h2',v.title).title=v.title
  let title=el(box,'div','','row');title.style.marginBottom='14px'
  let name=el(title,'strong',label(val.id));el(title,'small','原识别　'+label(c.id)+'  '+c.id)
  let grid=el(box,'div','','grid')

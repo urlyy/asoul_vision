@@ -126,6 +126,15 @@ class TemporaryGuideTests(unittest.TestCase):
             (item,) = read(self.output / "media/videos" / key / "1.json")
             self.assertEqual([item["part"], item["seconds"]], point)
 
+    def test_recording_requires_a_confirmed_outfit(self):
+        for points in ({}, []):
+            with self.subTest(outfits=points):
+                record = dict(bvid="BV1xx411c7mA", date="2026-01-01", title="场次",
+                              up="频道", outfits=points)
+                write(self.site / "recordings.json", [record])
+                with self.assertRaisesRegex(ValueError, "no confirmed outfits"):
+                    build_site.build(self.output)
+
     def test_invalid_timestamp_does_not_replace_last_good_site(self):
         build_site.build(self.output)
         previous = (self.output / "index.html").read_bytes()
