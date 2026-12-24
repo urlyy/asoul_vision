@@ -43,6 +43,7 @@ a:focus-visible, .pager a:focus-visible {
 }
 
 .links {
+  grid-template-columns: repeat(2, 1fr);
   min-height: 80px;
   padding: 12px 17px;
   display: grid;
@@ -51,6 +52,7 @@ a:focus-visible, .pager a:focus-visible {
 }
 
 .logo {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -59,7 +61,7 @@ a:focus-visible, .pager a:focus-visible {
   border-radius: 6px;
 }
 .logo img { display: block; width: 40px; height: 40px; object-fit: contain; }
-.download {
+.download, .contact {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -69,7 +71,7 @@ a:focus-visible, .pager a:focus-visible {
   border-radius: 6px;
   font: 610 12px/1.4 var(--site-font);
 }
-.download:hover, .home:hover { color: var(--coral); background: var(--coral-soft); }
+.download:hover, .contact:hover, .home:hover { color: var(--coral); background: var(--coral-soft); }
 
 nav {
   min-height: 0;
@@ -497,8 +499,8 @@ main { min-width: 0; overflow-y: auto; padding: clamp(18px, 4vw, 70px); }
   .links { min-height: 100px; padding: 15px 21px; gap: 11px; }
   .logo { font-size: clamp(19px, 1.2vw, 23px); }
   .logo img { width: 52px; height: 52px; }
-  .download { padding: 9px 12px; font-size: 15px; }
-  .download img { width: 18px; height: 18px; }
+  .download, .contact { padding: 9px 12px; font-size: 15px; }
+  .download img, .contact img { width: 18px; height: 18px; }
   nav { padding: 25px 16px 30px; }
   .home { padding: 11px 15px; }
   main { padding: clamp(30px, 3.45vw, 88px); }
@@ -531,9 +533,10 @@ main { min-width: 0; overflow-y: auto; padding: clamp(18px, 4vw, 70px); }
   body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   aside { z-index: 2; border: 0; border-bottom: 1px solid var(--divider); }
   .links { display: flex; align-items: center; min-height: 0; justify-content: space-between; padding: 5px 14px 0; border: 0; }
-  .logo { font-size: 17px; }
+  .links { flex-wrap: wrap; }
+  .logo { font-size: 17px; margin-right: auto; }
   .logo img { width: 36px; height: 36px; }
-  .download { padding: 4px 9px; gap: 5px; font-size: 12px; }
+  .download, .contact { padding: 4px 9px; gap: 5px; font-size: 12px; }
   nav {
     flex-direction: row;
     justify-content: center;
@@ -623,7 +626,7 @@ main:has(:is(#recordings, #videos):not([hidden]) .pager:not([hidden])) {
   .archive-filters label:first-child { grid-column: 1 / -1; }
   .archive-filters input { width: 100%; max-width: 100%; padding: 0 6px; }
 }
-@media (max-width: 390px) {
+@media (max-width: 410px) {
   .archive-filters { grid-template-columns: minmax(0, 1fr); }
 }
 #recordings h1 { margin: 0; font-size: clamp(23px, 2.1vw, 34px); overflow-wrap: anywhere; }
@@ -648,4 +651,8 @@ main:has(:is(#recordings, #videos):not([hidden]) .pager:not([hidden])) {
 @media (max-width: 600px) {
   #recordings .video-point { grid-row: 2; }
   #recordings .video-grid li > a { padding: 12px 0; gap: 6px; }
+}
+
+@media (max-width: 390px) {
+  .links { display: grid; gap: 5px; }
 }

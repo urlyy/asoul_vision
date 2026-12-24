@@ -24,6 +24,7 @@ ASSETS = (
     "style.css",
     "logo.png",
     "github.svg",
+    "bilibili.ico",
     "media/scene-1-annotated.webp",
     "fonts/guide-regular.woff2",
     "fonts/guide-bold.woff2",
