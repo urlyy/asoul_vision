@@ -176,6 +176,10 @@ class TemporaryGuideTests(unittest.TestCase):
         archive = read(output / "media/recordings.json")
         self.assertEqual([r["bvid"] for r in archive], [r["bvid"] for r in reversed(rows)])
         self.assertEqual(archive[-1]["outfits"], dict.fromkeys(keys[:2]))
+        directory = output / "media/recordings"
+        self.assertEqual(read(directory / "1.json"), archive[:12])
+        self.assertEqual(read(directory / "2.json"), archive[12:])
+        self.assertEqual(read(directory / f"{archive[-1]['bvid']}.json"), dict(page=2, record=archive[-1]))
         videos = output / "media/videos"
         pages = [json.loads((videos / keys[0] / f"{n}.json").read_text("utf8")) for n in (1, 2)]
         self.assertEqual([len(page) for page in pages], [12, 2])

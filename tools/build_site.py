@@ -116,6 +116,12 @@ def write_pages(staging):
 
     videos, archive = recording_pages(catalog["outfits"])
     write("media/recordings.json", encode_json(archive))
+    for start in range(0, len(archive), PAGE_SIZE):
+        page = start // PAGE_SIZE + 1
+        entries = archive[start : start + PAGE_SIZE]
+        write(f"media/recordings/{page}.json", encode_json(entries))
+        for record in entries:
+            write(f"media/recordings/{record['bvid']}.json", encode_json(dict(page=page, record=record)))
     for item in catalog["outfits"]:
         key = item["id"]
         item["route"] = key
@@ -132,6 +138,7 @@ def write_pages(staging):
     revision = assets.hexdigest()[:12]
     template = (SITE / "index.html").read_text(encoding="utf8")
     template = template.replace('data-page-size=""', f'data-page-size="{PAGE_SIZE}"')
+    template = template.replace('data-count=""', f'data-count="{len(archive)}"')
     for name in ASSETS:
         template = template.replace(f'"{name}"', f'"{name}?v={revision}"')
     (staging / "index.html").write_text(template, encoding="utf8")

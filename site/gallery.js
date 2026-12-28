@@ -505,32 +505,57 @@ function archiveMatches(record, terms, from, to) {
   return terms.every(term => text.includes(term));
 }
 
+const archiveSize = Number(videos.querySelector("#pager").dataset.pageSize);
+const archiveCount = Number(recordings.dataset.count);
+const archivePages = Math.max(1, Math.ceil(archiveCount / archiveSize));
+const archiveCache = new Map();
+const details = new Map();
+
+function archivePage(number, pages = archivePages) {
+  return Math.min(pages, Math.max(1, Math.floor(Number(number)) || 1));
+}
+
+function archiveData(key) {
+  if (archiveCache.has(key)) return archiveCache.get(key);
+  const path = key === "all" ? "recordings" : "recordings/" + key;
+  const request = fetch("media/" + path + ".json" + assetVersion)
+    .then(response => {
+      if (!response.ok) throw Error("录播加载失败");
+      return response.json();
+    }).then(data => {
+      if (Array.isArray(data)) {
+        data.forEach((record, i) => {
+          const page = key === "all" ? Math.floor(i / archiveSize) + 1 : key;
+          details.set(record.bvid, {record, page});
+        });
+        if (key === "all") archive = data;
+      }
+      return data;
+    }).catch(error => {
+      archiveCache.delete(key);
+      throw error;
+    });
+  archiveCache.set(key, request);
+  return request;
+}
+
 async function showArchive(route = "") {
-  if (!archive) {
-    const controller = new AbortController();
-    pending = controller;
+  const controller = new AbortController();
+  pending = controller;
+  const [number, query] = route.split("?");
+  if (/^BV[0-9A-Za-z]{10}$/.test(number)) {
     recordings.replaceChildren(node("p", "加载中…"));
     try {
-      const response = await fetch("media/recordings.json" + assetVersion, {signal: controller.signal});
-      if (!response.ok) throw Error("录播加载失败");
-      const records = await response.json();
-      if (controller.signal.aborted) return;
-      archive = records;
+      const {record, page} = details.get(number) || await archiveData(number);
+      if (!controller.signal.aborted) showRecording(record, page);
     } catch {
       if (controller.signal.aborted) return;
       const retry = node("button", "加载失败，点击重试");
       retry.onclick = () => showArchive(route);
       recordings.replaceChildren(retry);
-      return;
     }
-  }
-  const size = Number(videos.querySelector("#pager").dataset.pageSize);
-  const index = archive.findIndex(record => record.bvid === route);
-  if (index >= 0) {
-    showRecording(archive[index], Math.floor(index / size) + 1);
     return;
   }
-  const [number, query] = route.split("?");
   const params = new URLSearchParams(query);
   const filters = node("form");
   filters.className = "archive-filters";
@@ -560,7 +585,10 @@ async function showArchive(route = "") {
   pager.className = "pager";
   pager.setAttribute("role", "navigation");
   pager.setAttribute("aria-label", "录播清单分页");
-  function render(requested, updateUrl) {
+  let generation = 0;
+  async function render(requested, updateUrl) {
+    const current = ++generation;
+    const stale = () => controller.signal.aborted || current !== generation;
     const filters = new URLSearchParams();
     for (const input of [search, from, to]) {
       if (input.value.trim()) filters.set(input.name, input.value.trim());
@@ -568,15 +596,45 @@ async function showArchive(route = "") {
     const href = n => "#recordings/" + n + (filters.size ? "?" + filters : "");
     if (updateUrl) history.replaceState({}, "", href(1));
     const terms = search.value.toLowerCase().match(/\S+/g) || [];
-    const matches = archive.filter(r => archiveMatches(r, terms, from.value, to.value));
-    const pages = Math.max(1, Math.ceil(matches.length / size));
-    const page = Math.min(pages, Math.max(1, Math.floor(Number(requested)) || 1));
-    summary.textContent = matches.length
-      ? "共 " + format.format(matches.length) + " 场 · 第 " + page + " / " + pages + " 页"
+    let page = archivePage(requested);
+    let pages = archivePages;
+    let count = archiveCount;
+    let rows = [];
+    summary.textContent = "加载中…";
+    list.replaceChildren();
+    pager.replaceChildren();
+    try {
+      if (filters.size || archive) {
+        const records = archive || await archiveData("all");
+        if (stale()) return;
+        const matches = records.filter(r => archiveMatches(r, terms, from.value, to.value));
+        count = matches.length;
+        pages = Math.max(1, Math.ceil(count / archiveSize));
+        page = archivePage(requested, pages);
+        rows = matches.slice((page - 1) * archiveSize, page * archiveSize);
+      } else if (count) {
+        rows = await archiveData(page);
+        if (stale()) return;
+        if (page < pages && !navigator.connection?.saveData) {
+          setTimeout(() => {
+            if (!stale() && !archive) archiveData(page + 1).catch(() => {});
+          }, 800);
+        }
+      }
+    } catch {
+      if (stale()) return;
+      const retry = node("button", "加载失败，点击重试");
+      retry.onclick = () => render(requested, updateUrl);
+      summary.replaceChildren(retry);
+      return;
+    }
+    summary.textContent = count
+      ? "共 " + format.format(count) + " 场 · 第 " + page + " / " + pages + " 页"
       : from.value && to.value && from.value > to.value
         ? "开始日期不能晚于结束日期" : "没有符合条件的录播，请调整关键词或日期。";
-    list.replaceChildren(...matches.slice((page - 1) * size, page * size).map(r => videoCard(r, true)));
+    list.replaceChildren(...rows.map(r => videoCard(r, true)));
     renderPager(pager, page, pages, href);
+    main.scrollTop = history.state?.archiveTop || 0;
   }
   filters.oninput = () => render(1, true);
   filters.onsubmit = event => event.preventDefault();
@@ -587,7 +645,6 @@ async function showArchive(route = "") {
   };
   recordings.replaceChildren(node("h1", "录播清单"), filters, summary, list, pager);
   render(number, false);
-  main.scrollTop = history.state?.archiveTop || 0;
 }
 
 function navigate() {
@@ -614,6 +671,12 @@ function navigate() {
 }
 
 async function start() {
+  // 直达清单时与图鉴并行加载，渲染时复用同一请求。
+  if (!document.body.dataset.outfit && archiveCount && /^#recordings(?:\/|$)/.test(location.hash)) {
+    const route = location.hash.split("/")[1] || "";
+    const key = /^BV[0-9A-Za-z]{10}$/.test(route) ? route : archivePage(route);
+    if (!route.includes("?")) archiveData(key).catch(() => {});
+  }
   const response = await fetch("media/catalog.json" + assetVersion);
   if (!response.ok) throw Error("图鉴加载失败");
   const data = await response.json();
