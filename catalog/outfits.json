@@ -63,7 +63,7 @@
     "member": "bella",
     "name": "小天鹅-白"
   },
-  "zv-0018": { 
+  "zv-0018": {
     "member": "bella",
     "name": "团服-黑"
   },
@@ -590,5 +590,41 @@
   "zv-0157": {
     "member": "gladys",
     "name": "怪盗-紫"
+  },
+  "zv-0158": {
+    "member": "bella",
+    "name": "马戏团"
+  },
+  "zv-0159": {
+    "member": "bella",
+    "name": "马戏团-白"
+  },
+  "zv-0160": {
+    "member": "bella",
+    "name": "马戏团-黑"
+  },
+  "zv-0161": {
+    "member": "diana",
+    "name": "马戏团"
+  },
+  "zv-0162": {
+    "member": "diana",
+    "name": "马戏团-白"
+  },
+  "zv-0163": {
+    "member": "diana",
+    "name": "马戏团-黑"
+  },
+  "zv-0164": {
+    "member": "eileen",
+    "name": "马戏团"
+  },
+  "zv-0165": {
+    "member": "eileen",
+    "name": "马戏团-白"
+  },
+  "zv-0166": {
+    "member": "eileen",
+    "name": "马戏团-黑"
   }
 }

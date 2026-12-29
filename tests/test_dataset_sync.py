@@ -104,6 +104,38 @@ class DatasetSyncTests(unittest.TestCase):
                 self.sync(dry_run=preview)
             self.assertEqual(self.snapshot(), before)
 
+    def test_new_outfit_is_balanced_once_and_reapproval_preserves_training_too(self):
+        keys = [self.image(i, color=(22 * i, 10, 250 - 22 * i)) for i in range(10)]
+        for key in keys:
+            self.store.approve(self.sheets(key))
+        preview = self.sync(dry_run=True)
+        self.assertFalse(self.snapshot())
+        self.assertEqual(preview["outfit_splits"], {"zv-0001": {"train": 8, "val": 1, "test": 1}})
+        result = self.sync()
+        self.assertEqual(result["added_splits"], preview["added_splits"])
+        frozen = {k: r["split"] for k, r in self.rows().items()}
+        for k, split in frozen.items():
+            if split == "train":
+                self.store.return_to_pending(self.sheets(k))
+        self.sync()
+        for k, split in frozen.items():
+            if split == "train":
+                self.store.approve(self.sheets(k))
+        self.sync()
+        self.assertEqual({k: r["split"] for k, r in self.rows().items()}, frozen)
+        before = self.snapshot()
+        self.assertFalse(self.sync()["updated"])
+        self.assertEqual(before, self.snapshot())
+
+    def test_supplemental_frames_fill_missing_splits_without_moving_old_rows(self):
+        first = self.image(1)
+        self.store.approve(self.sheets(first))
+        self.sync()
+        for i, color in enumerate(["purple", "green", "orange"], 2):
+            self.store.approve(self.sheets(self.image(i, color=color)))
+        self.assertEqual(self.sync()["splits"], {"train": 2, "val": 1, "test": 1})
+        self.assertEqual(self.rows()[first]["split"], "train")
+
     def test_legacy_dataset_distinguishes_last_deletion_from_a_fresh_empty_database(self):
         key = self.image(1)
         self.store.approve(self.sheets(key))

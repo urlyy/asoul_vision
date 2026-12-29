@@ -106,7 +106,7 @@ runtime = (prepare_macos() if macos else prepare_windows()) / "asoul_vision"
 source = root / "src/asoul_vision"
 (runtime / "cli").mkdir(parents=True)
 for module in ("__init__", "__main__", "cli/__init__", "assets", "adaptive", "catalog", "data", "cascade",
-               "coreml", "detector", "live", "pair_rescue", "pipeline", "screen_capture", "temporal", "tracking", "video"):
+               "coreml", "detector", "live", "open_set", "pair_rescue", "pipeline", "screen_capture", "temporal", "tracking", "video"):
     shutil.copy2(source / f"{module}.py", runtime / f"{module}.py")
 (bundle / "models").mkdir()
 write_json(bundle / "edition.json", edition)

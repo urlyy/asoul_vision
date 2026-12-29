@@ -207,7 +207,7 @@ class WindowTests(ReviewFixture):
     def test_review_and_reopen_multi_person_image(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtCore import QPointF, QThreadPool
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QPushButton
         from asoul_vision.annotation.approved_gui import ApprovedOutfitsDialog
         from asoul_vision.annotation.review_gui import ReviewWindow
 
@@ -239,10 +239,8 @@ class WindowTests(ReviewFixture):
             window.finish_job()
         window.accept_image()
         self.assertFalse(window.regions)
-        window.start_sync()
-        self.assertEqual(window.future.result(timeout=10)["people"], 2)
-        window.finish_job()
-        self.assertTrue((self.dataset / "annotations.jsonl").exists())
+        self.assertNotIn("同步训练数据", [b.text() for b in window.findChildren(QPushButton)])
+        self.assertFalse((self.dataset / "annotations.jsonl").exists())
         gallery = ApprovedOutfitsDialog(store, window)
         self.assertEqual(gallery.images.count(), 2)
         self.assertEqual([gallery.images.item(i).text() for i in range(2)],

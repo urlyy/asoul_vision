@@ -57,6 +57,8 @@ def stages(args):
                 "--scene-augment",
                 "--seed",
                 1211,
+                *(("--initial", args.initial_outfits / work.name / "best.pt")
+                  if getattr(args, "initial_outfits", None) else ()),
             ),
             (work / "best.pt", work / "training.json"),
         )
@@ -280,6 +282,24 @@ def training_summary(rows):
     )
 
 
+def held_out_digest(rows, excluded):
+    """Special evaluation frames can be stored in train but excluded from fitting."""
+    ids = sorted((row["split"], row["id"]) for row in rows if row["split"] in ("val", "test"))
+    reserved = {"splits": ids, "exclude_from_fit": sorted(excluded)}
+    return hashlib.sha256(json.dumps(reserved).encode()).hexdigest()
+
+
+def check_initial_outfits(source, expected):
+    previous = json.loads((source / "run.json").read_text("utf8"))
+    proof = json.loads((source / "held-out.json").read_text("utf8"))
+    if proof.get("digest") != expected or proof.get("inputs") != previous["config"]["inputs"]:
+        raise ValueError("Warm start requires the same validation, test and excluded images. Train from scratch.")
+    for stage, folder in (("base", "B"), ("large", "L")):
+        outputs = previous["completed"].get(stage, {})
+        if fingerprint(source / folder / "best.pt") not in outputs.values():
+            raise ValueError(f"Unverified warm-start checkpoint for {stage}")
+
+
 def sample_digest(dataset, rows):
     """An edited mask can change training even if the JSONL and IDs did not change."""
     files = set()
@@ -304,6 +324,8 @@ def manifest(args, plan):
     ]
     for backbone in (args.base_backbone, args.large_backbone):
         paths.extend(backbone / n for n in ("config.json", "model.safetensors"))
+    if getattr(args, "initial_outfits", None):
+        paths.extend(args.initial_outfits / size / "best.pt" for size in ("B", "L"))
     paths.extend(args.detectors / f"person-yolo26{size}.onnx" for size in ("n", "s"))
     if args.initial_n:
         paths.extend((args.initial_n, args.initial_s, dataset / "splits/context.json"))
@@ -366,6 +388,9 @@ def run(args):
     if not args.resume and args.output.exists() and any(args.output.iterdir()):
         raise FileExistsError("Use a fresh output directory, or --resume for an identical run")
     config = manifest(args, plan)
+    held_out = held_out_digest(data.rows.values(), data.excluded)
+    if args.initial_outfits:
+        check_initial_outfits(args.initial_outfits, held_out)
     config["sample_digest"] = sample_digest(args.dataset, [*train, *val])
     config["training"] = training_summary(train)
     print("Reviewed training sample counts", config["training"], flush=True)
@@ -378,6 +403,8 @@ def run(args):
     else:
         args.output.mkdir(exist_ok=True, parents=True)
         done = {}
+
+    write_json(args.output / "held-out.json", dict(digest=held_out, inputs=config["inputs"]))
 
     def record():
         write_json(log, dict(config=config, completed=done))

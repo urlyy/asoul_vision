@@ -12,6 +12,7 @@ from .pair_rescue import catalog_confidence
 from .tracking import iou
 
 _, REVIEW_MODEL, VISIBILITY_MODEL = CLASSIFIERS
+SHADOW_LUT = np.round(255 * (np.arange(256) / 255) ** 0.6).astype(np.uint8)
 
 
 def familiarity_features(logits):
@@ -35,6 +36,8 @@ def distinct(a, b):
 
 class ReviewedDetector:
     """Keep strong detections. Confirm weak proposals and look for missed people at 960."""
+
+    refine = False
 
     def __init__(self, primary, confirm=None):
         self.primary = primary
@@ -68,10 +71,18 @@ class ReviewedDetector:
     def boxes_with_weak(self, image):
         proposals = self.primary.boxes(image)
         accepted = [(b, s) for b, s in proposals if s >= self.threshold]
-        if accepted and len(accepted) == len(proposals):
+        low_light = (
+            self.refine and image.shape[1] > image.shape[0]
+            and cv2.cvtColor(cv2.resize(image, (64, 36)), cv2.COLOR_RGB2GRAY).mean() < 64
+        )
+        if not low_light and accepted and len(accepted) == len(proposals) and not self._needs_review(accepted):
             return accepted, []
         check = [(b, s) for b, s in proposals if s < self.threshold]
-        refs = self.check.boxes(image)
+        if low_light:
+            shadows = self.check.boxes(image, proposal_floor=0.03)
+            refs = [(b, s) for b, s in shadows if s >= self.check.threshold]
+        else:
+            refs = self.check.boxes(image)
         weak = []
         pairs = []
         for box, score in check:
@@ -101,8 +112,65 @@ class ReviewedDetector:
                         distinct(box, other) for other, _ in accepted
                     ):
                         accepted.append((box, score))
+        if self._needs_review(accepted):
+            accepted = self._align(accepted, refs)
+        if low_light:
+            accepted.extend(self._recover_shadows(image, accepted, weak, shadows))
         weak = [(b, s) for b, s in weak if all(distinct(b, a) for a, _ in accepted)]
         return accepted, weak
+
+    def _recover_shadows(self, image, accepted, weak, proposals):
+        """Re-detect unmatched proposals at a larger scale and a second exposure.
+
+        Low scores only locate regions. Keep the full-frame geometry for
+        classification on the unmodified image, never the brightened tile.
+        """
+        width = image.shape[1]
+        span = width // 2
+        recovered = []
+        tiles = {}
+        for box, _ in proposals:
+            if not all(distinct(box, other) for other, _ in accepted + recovered):
+                continue
+            left, top, right, bottom = box
+            if right - left > span or right - left < 80 or bottom - top < 160:
+                continue
+            start = min(max(0, (left + right - span) // 2), width - span)
+            match = next((b for b, _ in weak if iou(box, b) >= 0.5), None)
+            detector = self.primary if match else self.check
+            key = (start, detector)
+            if key not in tiles:
+                if len(tiles) >= 2:
+                    continue
+                tile = cv2.LUT(image[:, start:start + span], SHADOW_LUT)
+                tiles[key] = [
+                    ((x + start, y, r + start, b), s)
+                    for (x, y, r, b), s in detector.boxes(tile)
+                ]
+            target = match or box
+            for candidate, confidence in tiles[key]:
+                if (confidence >= (self.threshold if match else max(0.60, self.threshold))
+                        and iou(candidate, target) >= 0.60
+                        and all(distinct(target, other) for other, _ in accepted + recovered)):
+                    recovered.append((target, confidence))
+                    break
+        return recovered
+
+    def _needs_review(self, detections):
+        return self.refine and bool(detections) and (len(detections) > 1 or detections[0][1] < 0.70)
+
+    @staticmethod
+    def _align(detections, refs):
+        """Average a displaced box only when no other person competes for that reference."""
+        result = []
+        for box, score in detections:
+            candidates = [(b, s) for b, s in refs if s >= 0.45 and 0.40 <= iou(b, box) <= 0.75]
+            if len(candidates) == 1:
+                other, confidence = candidates[0]
+                if confidence >= score - 0.08 and sum(iou(other, q) > 0.35 for q, _ in detections) == 1:
+                    box = tuple(round((u + v) / 2) for u, v in zip(box, other, strict=True))
+            result.append((box, score))
+        return result
 
     def additional_people(self, image, detections):
         """Independent proposals for video. Live must verify continuity before using one."""
@@ -113,7 +181,13 @@ class ReviewedDetector:
         return candidates
 
     def boxes(self, image):
-        return self.boxes_with_weak(image)[0]
+        accepted, _ = self.boxes_with_weak(image)
+        if self._needs_review(accepted):
+            # A still image cannot use the two-frame confirmation available to Live.
+            for box, score in self.additional_people(image, accepted):
+                if score > 0.80 and any(s > 0.65 and iou(box, b) > 0.60 for b, s in self._zoom_boxes(image)):
+                    accepted.append((box, score))
+        return accepted
 
 
 def crops(image, boxes, side):
@@ -136,7 +210,7 @@ class OutfitReviewer:
         self.defer_below = float(meta["defer_below"])
         self.specialist = VisibilityCheck(pairs)
 
-    def review(self, image, boxes, pixels, scores, threshold, gap_weight):
+    def review(self, image, boxes, pixels, scores, threshold, gap_weight, *, independent=None):
         strength = catalog_confidence(scores, gap_weight)
         defer = strength < self.defer_below
         defer |= unfamiliar(scores, self.specialist.coef, self.specialist.intercept)
@@ -155,7 +229,7 @@ class OutfitReviewer:
             scores[selected] = revised
             thresholds[selected] = self.threshold
             weights[selected] = self.gap_weight
-            self.specialist.check(
+            reverted = self.specialist.check(
                 selected,
                 pixels,
                 original,
@@ -166,6 +240,9 @@ class OutfitReviewer:
                 thresholds,
                 weights,
             )
+            if independent is not None:
+                independent[selected] = True
+                independent[reverted] = False
         return scores, thresholds, weights
 
 
@@ -204,7 +281,7 @@ class VisibilityCheck:
         confidence = catalog_confidence(reviewed, weights[selected])
         missing = np.flatnonzero(confidence < thresholds[selected])
         if not len(missing):
-            return
+            return missing
         if pixels.shape[1] != self.side:
             raise ValueError("主模型与局部模型的输入尺寸不一致")
         ids = selected[missing]
@@ -234,3 +311,4 @@ class VisibilityCheck:
         scores[ids[unanimous]] = primary[missing[unanimous]]
         weights[ids[unanimous]] = base_weight
         thresholds[ids[unanimous]] = base_threshold
+        return ids[unanimous]

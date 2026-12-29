@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import traceback
 
-from ..assets import ROOT, verify_models
+from ..assets import CLASSIFIERS, MODEL_DIR, ROOT, verify_models
 from ..catalog import load_outfits
 
 TRAINING = {
@@ -45,7 +45,7 @@ def _screen(count):
     from ..screen_capture import MonitorCapture
 
     # A finite run must return classifications even if there is no next frame.
-    live = Live(Pipeline(), asynchronous=not count)
+    live = Live(Pipeline(), asynchronous=not count, temporal=count != 1)
     monitor = MonitorCapture()
     try:
         i = 0
@@ -72,8 +72,14 @@ def _runtime(args, output):
         return 0
     if args.command == "doctor":
         import onnxruntime as ort
-        result = dict(root=str(ROOT), models=list(verify_models()), providers=ort.get_available_providers(),
-                      outfits=len(load_outfits()), runtime=ort.__version__)
+        models = list(verify_models())
+        options = ort.SessionOptions()
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+        session = ort.InferenceSession(str(MODEL_DIR / CLASSIFIERS[0]), options, providers=["CPUExecutionProvider"])
+        meta = session.get_modelmeta().custom_metadata_map
+        result = dict(root=str(ROOT), models=models, providers=ort.get_available_providers(),
+                      outfits=len(load_outfits()), model_outfits=len(json.loads(meta["pairs"])),
+                      open_set="open_set" in meta, runtime=ort.__version__)
         print(json.dumps(result, ensure_ascii=False, indent=2), file=output)
         return 0
     if args.command == "predict":

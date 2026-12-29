@@ -101,13 +101,14 @@ class PersonDetector:
         self.size = size
         self._last_detection = None
 
-    def boxes(self, image: Image.Image | np.ndarray) -> list[tuple[Box, float]]:
+    def boxes(self, image: Image.Image | np.ndarray, *, proposal_floor=None) -> list[tuple[Box, float]]:
         pixels = image if isinstance(image, np.ndarray) else np.asarray(rgb(image))
         h, w = pixels.shape[:2]
         scale = self.size / max(w, h)
         sw, sh = max(1, round(w * scale)), max(1, round(h * scale))
         pixels = cv2.resize(pixels, (sw, sh), interpolation=cv2.INTER_LINEAR)
-        geometry = (h, w, self.threshold)
+        threshold = self.threshold if proposal_floor is None else proposal_floor
+        geometry = (h, w, threshold)
         previous = self._last_detection
         if previous and previous[0] == geometry and np.array_equal(previous[1], pixels):
             return list(previous[2])
@@ -126,14 +127,14 @@ class PersonDetector:
             self.model = session(self.model_name, use_gpu=False)
             output = self.model.run(None, {"images": batch})
         pred = output[0][0].T
-        pred = pred[pred[:, 4] >= self.threshold]
+        pred = pred[pred[:, 4] >= threshold]
         if not len(pred):
             self._last_detection = (geometry, resized, ())
             return []
         boxes = pred[:, :4].copy()
         boxes[:, :2] -= boxes[:, 2:] / 2
         scores = pred[:, 4].tolist()
-        keep = cv2.dnn.NMSBoxes(boxes.tolist(), scores, self.threshold - 1e-5, 0.50)
+        keep = cv2.dnn.NMSBoxes(boxes.tolist(), scores, threshold - 1e-5, 0.50)
         result = []
         for idx in sorted(np.asarray(keep).ravel(), key=lambda i: -scores[i]):
             x, y, width, height = boxes[idx]

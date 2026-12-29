@@ -1,5 +1,5 @@
 """Keep visually matching cards together. Recording identifiers never affect this decision."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import io
@@ -36,7 +36,7 @@ def _describe(source, row, masks, cache):
     return data
 
 
-def isolate(rows, sources, masks, held, cache: Path | None = None):
+def foreground_groups(rows, sources, masks, cache: Path | None = None):
     """Group near-identical foregrounds even if only one of several people matches."""
     groups = defaultdict(list)
     parent = {key: key for key in rows}
@@ -87,25 +87,72 @@ def isolate(rows, sources, masks, held, cache: Path | None = None):
     clusters = defaultdict(list)
     for key in rows:
         clusters[root(key)].append(key)
-    changes = 0
-    for keys in clusters.values():
-        if len(keys) == 1:
-            continue
-        # A near duplicate of a reserved stress test must stay out of model fitting.
-        if any(k in held for k in keys):
+    return list(clusters.values())
+
+
+def assign_splits(rows, clusters, fresh, held):
+    """Freeze existing frames and allocate only independent new groups."""
+    candidates = {}
+    counts = {s: Counter() for s in ("train", "val", "test")}
+    independent = Counter()
+    for keys in clusters:
+        fixed = {rows[k]["split"] for k in keys if k not in fresh}
+        if len(fixed) > 1:
+            raise ValueError(f"近重复画面跨越已冻结的划分，请复核：{sorted(keys)[:5]}")
+        split = next(iter(fixed), "train")
+        if split == "train" and any(k in held for k in keys):
+            for k in keys:
+                held.setdefault(k, "near duplicate of a held-out frame")
+        labels = Counter()
+        for key in keys:
+            row = rows[key]
+            row["split"] = split
+            if row["kind"] == "frame" and key not in held:
+                labels.update(p["outfit_id"] for p in row["people"])
+        counts[split].update(labels)
+        independent.update(labels.keys())
+        if labels and not fixed:
+            candidates[tuple(sorted(keys))] = labels
+
+    # Balance instances per outfit, but never spend the last independent
+    # training group. Prefer fully annotated frames for detector evaluation.
+    total = counts["train"] + counts["val"] + counts["test"]
+    targets = {k: max(1, (n + 5) // 10) for k, n in total.items() if independent[k] >= 3}
+    remaining = counts["train"]
+    # A label-only objective favours six-person scenes over close-ups.
+    sizes = {keys: Counter(len(rows[k]["people"]) for k in keys) for keys in candidates}
+    totals = Counter(len(rows[k]["people"]) for keys in candidates for k in keys)
+    frames = {"val": Counter(), "test": Counter()}
+    for complete in (True, False):
+        pool = {keys: labels for keys, labels in candidates.items()
+                if all(rows[k].get("annotation_scope") != "outfit_cards" for k in keys) == complete}
+        while pool:
+            best = None
+            for keys, labels in pool.items():
+                if any(k not in targets or remaining[k] <= n for k, n in labels.items()):
+                    continue
+                for split in ("val", "test"):
+                    # Reduction in squared per-class error, normalized so small
+                    # outfits cannot be crowded out by common multi-person scenes.
+                    gain = sum(n * (2 * (targets[k] - counts[split][k]) - n) / targets[k]
+                               for k, n in labels.items())
+                    missing = sum(counts[split][k] == 0 for k in labels)
+                    if not missing and gain <= 0:
+                        continue
+                    excess = sum(max(0, frames[split][n] + num - totals[n] / 10)
+                                 for n, num in sizes[keys].items())
+                    rank = (-missing, excess, -gain, split == "test", keys)
+                    if best is None or rank < best[0]:
+                        best = rank, keys, split
+            if best is None:
+                break
+            _, keys, split = best
+            labels = pool.pop(keys)
+            frames[split].update(sizes[keys])
+            remaining.subtract(labels)
+            counts[split].update(labels)
             for key in keys:
-                if rows[key]["split"] == "train" and key not in held:
-                    held[key] = "near duplicate of a held-out frame"
-                    changes += 1
-        splits = {rows[k]["split"] for k in keys}
-        if len(splits) > 1:
-            target = "test" if "test" in splits else "val"
-            for key in keys:
-                if rows[key]["split"] != target:
-                    # Partial annotations must never turn into detector ground truth.
-                    rows[key]["split"] = target
-                    changes += 1
-    return changes
+                rows[key]["split"] = split
 
 
 def refresh_selection(selection, rows):

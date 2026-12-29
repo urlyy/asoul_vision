@@ -17,7 +17,7 @@ from ..annotation.dataset import Store, intersect
 from ..assets import atomic_write, digest
 from ..catalog import load_outfits
 from ..data import training_records
-from .partition import isolate, refresh_selection
+from .partition import assign_splits, foreground_groups, refresh_selection
 
 
 def _json(obj):
@@ -209,18 +209,24 @@ def sync_dataset(dataset, *, dry_run=False, catalog_path=None):
         reserved = _load(dataset / "splits/reserved.json", {})
         held = selection["exclude_from_fit"]
         for key in removed:
-            old_split = previous[key]["split"]
-            if old_split != "train" or key in held:
-                reserved[key] = {"split": old_split, "reason": held.get(key)}
+            reserved[key] = {"split": previous[key]["split"], "reason": held.get(key)}
+        fresh = added - reserved.keys()
         for key in added:
             if saved := reserved.pop(key, None):
                 rows[key]["split"] = saved["split"]
                 if saved["reason"]:
                     held[key] = saved["reason"]
-        moved = 0
         if added or any(rows[k] != previous[k] for k in common):
-            moved = isolate(rows, sources, masks, selection["exclude_from_fit"],
-                            None if dry_run else dataset / ".cache/foreground")
+            clusters = foreground_groups(rows, sources, masks, None if dry_run else dataset / ".cache/foreground")
+            assign_splits(rows, clusters, fresh, held)
+        moved = sum(rows[k]["split"] != previous[k]["split"] for k in common)
+        outfits = {p["outfit_id"] for key in fresh for p in rows[key]["people"]}
+        distribution = {oid: dict(train=0, val=0, test=0) for oid in sorted(outfits)}
+        for row in rows.values():
+            for person in row["people"]:
+                oid = person["outfit_id"]
+                if oid in distribution:
+                    distribution[oid][row["split"]] += 1
         updated = sum(rows[k] != previous[k] for k in common)
         refresh_selection(selection, rows)
         ordered = [rows[k] for k in sorted(rows)]
@@ -250,7 +256,8 @@ def sync_dataset(dataset, *, dry_run=False, catalog_path=None):
                     if target == dataset / name:
                         target.unlink(missing_ok=True)
         return dict(**counts, added=len(added), updated=updated, removed=len(removed),
-                    unchanged=len(common)-updated, repartitioned=moved, dry_run=dry_run)
+                    unchanged=len(common)-updated, repartitioned=moved, dry_run=dry_run,
+                    added_splits=dict(Counter(rows[k]["split"] for k in added)), outfit_splits=distribution)
 
 
 def check_dataset(dataset, *, catalog_path=None):

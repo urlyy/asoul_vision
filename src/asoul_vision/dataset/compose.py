@@ -7,7 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from ..data import training_records
-from .partition import isolate, refresh_selection
+from .partition import foreground_groups, refresh_selection
 from .sync import _commit, _copy, _json, _load, _path, _training_context, check_dataset
 
 
@@ -108,9 +108,9 @@ def compose_dataset(dataset: Path, validation: Path, output: Path) -> dict:
         raise ValueError(f"Calibration labels absent from the training gallery: {sorted(unseen)}")
     # Check sheet foregrounds too. The original role and split of each new row are immutable here.
     probes = {key: dict(row, kind="frame") for key, row in rows.items()}
-    if isolate(probes, sources, masks, held={}):
-        conflicts = [key for key in rows if probes[key]["split"] != rows[key]["split"]]
-        raise ValueError(f"Near-duplicate people across training and calibration: {conflicts[:5]}")
+    for keys in foreground_groups(probes, sources, masks):
+        if len({rows[k]["split"] for k in keys}) > 1:
+            raise ValueError(f"Near-duplicate people across training and calibration: {keys[:5]}")
     summary, metadata = _metadata(dataset, rows)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:

@@ -5,7 +5,7 @@
 | 要做的事 | 首先读这里 | 最小验证 |
 | --- | --- | --- |
 | 修改已有衣款名 | [服装目录](../catalog/outfits.json) 与 [catalog.py](../src/asoul_vision/catalog.py) | `asoul site`，重新启动识别进程 |
-| 处理误认、漏检或拒识 | [Pipeline](../src/asoul_vision/pipeline.py)、[复核策略](../src/asoul_vision/cascade.py) | `asoul predict 图片 --include-rejected`，再看[评测](evaluation.md) |
+| 处理误认、漏检或拒识 | [Pipeline](../src/asoul_vision/pipeline.py)、[复核策略](../src/asoul_vision/cascade.py)、[未知衣款判断](../src/asoul_vision/open_set.py) | `asoul predict 图片 --include-rejected`，再看[评测](evaluation.md) |
 | 处理视频闪跳、遮挡后串人 | [实时调度](../src/asoul_vision/live.py)、[跟踪](../src/asoul_vision/tracking.py)、[衣款记忆](../src/asoul_vision/temporal.py) | 用同一视频对比 `asoul video` 和 `--frame-only` |
 | 导入、审核、删除、同步 | [标注入口](../src/asoul_vision/annotation/__init__.py)、[数据同步](../src/asoul_vision/dataset/sync.py) | `asoul dataset sync --dry-run`、`asoul dataset check` |
 | 训练或切换模型 | [阶段定义](../src/asoul_vision/training/workflow.py)、[训练指南](training.md) | `asoul train --help`，在新目录 `--dry-run` |
@@ -39,6 +39,7 @@ uv run asoul site --serve
 
 ```sh
 uv run --locked --group annotation python -m unittest discover -s tests -v
+node --test tests/overlay.test.mjs tests/bili-quality.test.mjs
 uv run asoul doctor
 uv run asoul site
 uv run python tools/release_inputs.py --local

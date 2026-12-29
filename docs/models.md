@@ -1,12 +1,14 @@
 # 当前模型
 
-[魔搭 v1.1.0](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v1.1.0) 提供 148 款服装的识别模型和清单。Lite 用户请按[下载说明](modelscope.md)选择与安装包匹配的目录。两份检测器沿用 v1.0.0 的权重，三份分类器和复核策略已更新。详见[整帧评测](evaluation.md)。
+2.0.0 模型覆盖 157 款服装，主分类器还可以保留成员身份并将衣款标为未知。两份检测器沿用原权重。详见[整帧评测](evaluation.md)。
+
+[魔搭 v2.0.0](https://www.modelscope.cn/models/urlyydesu/asoul_vision/tree/master/v2.0.0) 提供五个 ONNX 模型、复核策略和清单。Lite 用户请按[下载说明](modelscope.md)选择与安装包匹配的目录。
 
 三份分类模型适用 [DINOv3 许可](DINOv3-LICENSE.md)，两份检测模型和项目代码适用 [AGPL-3.0](../LICENSE)。桌面版在 `runtime/` 中附带两份许可。
 
 [运行清单](../models/manifest.json)记录了下列六个文件的 SHA-256 和字节数。切换模型时，使用 [训练与验收](training.md) 中的 `promote` 命令整体更换。`uv run asoul models verify` 会核对各文件和三路分类模型与策略之间的对应关系。
 
-三路衣款模型将 DINOv3 的 288 个投影矩阵按每组 32 个权重做 INT8 量化。YOLO26 检测器、分类头和拒识阈值保持不变。自行集成时请使用 ONNX Runtime 1.26.0，推理环境需支持 `com.microsoft::MatMulNBits` 的 8 位权重。Mac 和 Windows 使用同一套文件，Core ML 未接管的算子由 CPU 执行。
+三路衣款模型将 DINOv3 的投影矩阵按每组 32 个权重做 INT8 量化。量化只作用于骨干网络。自行集成时请使用 ONNX Runtime 1.26.0，推理环境需支持 `com.microsoft::MatMulNBits` 的 8 位权重。Mac 和 Windows 使用同一套文件，Core ML 未接管的算子由 CPU 执行。
 
 | 文件 | 用处 |
 | --- | --- |
@@ -18,6 +20,29 @@
 | `review-policy.json` | 决策阈值、陌生样本系数、易混对与分类权重校验值 |
 
 检测器源自 [Ultralytics YOLO26](https://huggingface.co/Ultralytics/YOLO26)。衣款模型使用 Meta DINOv3 [ViT-B/16](https://huggingface.co/facebook/dinov3-vitb16-pretrain-lvd1689m) 和 [ViT-L/16](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m)。模型用成员和衣款 ID 表示类别。程序显示的衣款名取自[统一目录](../catalog/outfits.json)。新增类别需要重新训练。具体分支调用顺序见[推理说明](inference.md)。
+
+## 主分类器接口
+
+2.0.0 主分类器对同一批 N 个人物框输出三组浮点数。它们共享一次骨干推理，顺序与输入框一致。少量需要复核的目标会把三个新视图合成一批，再调用一次主分类器。
+
+| 输出 | 形状 | 内容 |
+| --- | --- | --- |
+| 联合分类分数 | N × 157 | 按元数据 `pairs` 中的顺序对应成员与衣款 |
+| `open_evidence` | N × 177 | 成员、非目标、前景、衣款结构、配色及局部成员复核分数 |
+| `unit_pool` | N × 1536 | 归一化特征，用于衣款相似度计算和录播审核分组 |
+
+元数据 `open_set` 包含成员顺序、阈值和各款分数统计，`palettes` 存放训练样本颜色直方图。请通过 [Pipeline](../src/asoul_vision/pipeline.py) 合并复核结果和[未知衣款判断](../src/asoul_vision/open_set.py)。仅取联合分类最高分会跳过非目标、可见度和新款检查。
+
+按模型元数据读取 `open_evidence`。下表使用从零开始、右端不含的切片。较早的模型只包含前 152、159 或 162 列。
+
+| 切片 | 对应元数据 | 含义 |
+| --- | --- | --- |
+| `0:152` | `open_set` | 按 `members` 排序的五个成员分数、非目标分数、可见度、最近衣款中心相似度和 12 × 12 前景掩码 |
+| `152:159` | `joint_members` | 第二组成员分数、衣款细节可读性和局部改色分数 |
+| `159:162` | `dual_style` | 配色变化、款式组得分及与该组中心的相似度。后两项按主分类器的首选款式组校准 |
+| `162:177` | `portrait_check` | 原图、上半身和头部三个成员判别分支，各五列，按 `open_set.members` 排序 |
+
+每个分支只读取对应裁切方式的五列。镜像复核使用原有的成员、非目标和可见度分数。输入仍为 192 × 192 RGB 图像。复核条件见[推理说明](inference.md)，离线对照见[评测记录](evaluation.md)。
 
 v1.1.0 主分类器使用单路输出，复核模型沿用校准后的 ViT-L/16，未启用额外的成对修正。
 

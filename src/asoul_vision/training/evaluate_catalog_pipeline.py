@@ -12,6 +12,25 @@ def evaluate(pipe, rows, dataset):
     return score(pipe, ((rgb(dataset / row["image"]), row["people"]) for row in rows))
 
 
+def score_cards(pipe, rows, dataset):
+    """Score only reviewed boxes. Unlabelled people are neither targets nor negatives."""
+    counts = Counter()
+    for row in rows:
+        truth = row["people"]
+        predictions = pipe.classify(rgb(dataset / row["image"]), [p["box"] for p in truth])
+        counts.update(frames=1, annotated=len(truth))
+        for p, t in zip(predictions, truth, strict=True):
+            if p.get("outfit_status") == "unknown" and p.get("member"):
+                counts["unknown_outfit"] += 1
+            elif not p["outfit_id"]:
+                counts["rejected"] += 1
+            elif (p["member"], p["outfit_id"]) == (t["member"], t["outfit_id"]):
+                counts["pair_correct"] += 1
+            else:
+                counts["pair_wrong"] += 1
+    return dict(counts)
+
+
 def camera_views(data, split, ratio):
     for row in data.full_frames(split):
         bounds = upper_camera(row, ratio)
@@ -43,6 +62,10 @@ def score(pipe, views):
                     counts["shown_unmatched"] += 1
                 elif not correct:
                     counts["wrong_matched"] += 1
+            elif p["member"]:
+                counts["unknown_outfit"] += 1
+                if t is None:
+                    counts["shown_unmatched"] += 1
             elif t is not None:
                 counts["rejected"] += 1
     return dict(counts)

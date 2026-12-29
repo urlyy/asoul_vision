@@ -103,6 +103,22 @@ class CascadeTests(unittest.TestCase):
         d = self.detector([], [(nested, 0.8), (self.right, 0.28), (self.far, 0.7)], [])
         self.assertEqual(d.additional_people(self.image, [(self.left, 0.6)]), [(self.far, 0.7)])
 
+    def test_low_light_proposal_needs_a_confident_aligned_second_view(self):
+        image = np.full((360, 640, 3), 24, np.uint8)
+        bright = image + 100
+        person, shadow = (60, 0, 270, 340), (460, 100, 610, 360)
+        d = self.detector([(person, .9)], [], [])
+        d.refine = True
+        d.check.threshold = .20
+        self.assertEqual(d.boxes_with_weak(bright)[0], [(person, .9)])
+        d.check.boxes.assert_not_called()
+        for candidate in [((140, 100, 290, 360), .4), ((0, 0, 160, 180), .9)]:
+            d.check.boxes.side_effect = [[(shadow, .05)], [candidate]]
+            self.assertEqual(d.boxes_with_weak(image), ([(person, .9)], []))
+        d.check.boxes.side_effect = [[(shadow, .05)], [((140, 100, 290, 360), .8)]]
+        self.assertEqual(d.boxes_with_weak(image), ([(person, .9), (shadow, .8)], []))
+        self.assertTrue((image == 24).all())
+
     def complete_pipe(self):
         pipe = Pipeline.__new__(Pipeline)
         pipe.pairs = [["a", "one"], ["a", "two"]]
@@ -118,6 +134,25 @@ class CascadeTests(unittest.TestCase):
         expert.confusions = []
         expert.coef, expert.intercept = np.zeros(6), -1.0
         return pipe
+
+    def test_named_unknown_respects_independent_catalog_support_and_colour_veto(self):
+        pipe = self.complete_pipe()
+        pipe.open_set = Mock(dual_style=True, low=5)
+        pipe.open_set.decide.return_value = ("unknown", "a")
+        pipe.open_set.check_catalog.return_value = True
+        pipe.joint.run.return_value = [np.array([[4., 2.]]), np.zeros((1, 152)), np.zeros((1, 1536))]
+        pipe.reviewer.net.run.return_value = [np.array([[4., -2.]])]
+        (known,) = pipe.classify(self.image, [self.left])
+        self.assertEqual(known["outfit_id"], "one")
+        pipe.open_set.check_catalog.return_value = False
+        (changed,) = pipe.classify(self.image, [self.left])
+        self.assertEqual(changed["outfit_status"], "unknown")
+        pipe.open_set.check_catalog.return_value = True
+        pipe.reviewer.net.run.return_value = [np.array([[2., 3.]])]
+        pipe.reviewer.specialist.net.run.return_value = [np.array([[1., 2.]])]
+        (ambiguous,) = pipe.classify(self.image, [self.left], include_rank=True)
+        self.assertEqual(ambiguous["outfit_status"], "rejected")
+        self.assertNotIn("_joint_evidence", ambiguous)
 
     def test_visibility_only_checks_rejected_boxes_and_requires_agreement(self):
         pipe = self.complete_pipe()

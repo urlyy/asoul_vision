@@ -65,6 +65,34 @@ def _covers_smaller(a, b, fraction=0.5):
     return width > 0 and height > 0 and width * height >= fraction * area
 
 
+def _camera_motion(previous, current, shape, boxes):
+    """Estimate pan and zoom from background corners on a fixed-size preview."""
+    h, w = current.shape
+    sy, sx = shape[0] / h, shape[1] / w
+    mask = np.full_like(previous, 255)
+    for x, y, r, b in boxes:
+        cv2.rectangle(mask, (int(x / sx), int(y / sy)), (int(r / sx), int(b / sy)), 0, -1)
+    points = cv2.goodFeaturesToTrack(previous, 80, 0.01, 6, mask=mask)
+    if points is None or len(points) < 10:
+        return None
+    moved, status, error = cv2.calcOpticalFlowPyrLK(
+        previous, current, points, None, winSize=(15, 15), maxLevel=2
+    )
+    valid = (status.ravel() == 1) & (error.ravel() < 20)
+    if valid.sum() < 10:
+        return None
+    transform, inliers = cv2.estimateAffinePartial2D(
+        points[valid], moved[valid], ransacReprojThreshold=1.5, maxIters=100
+    )
+    if transform is None or inliers.sum() < max(8, valid.sum() * 0.65):
+        return None
+    scale, rotation, dx = transform[0]
+    dy = transform[1, 2]
+    if not (0.8 <= scale <= 1.25 and abs(rotation) < 0.04 and abs(dx) < w / 4 and abs(dy) < h / 4):
+        return None
+    return float(scale), float(dx * sx), float(dy * sy)
+
+
 @dataclass
 class Track:
     box: tuple
@@ -84,9 +112,11 @@ class Tracks:
         self.frame = 0
         self.serial = 0
         self.recent = {}
+        self.camera_frame = None
 
     def clear(self):
         self.recent.clear()
+        self.camera_frame = None
 
     def update(self, image, boxes, *, timestamp=None, weak_boxes=()):
         self.frame += 1
@@ -98,7 +128,7 @@ class Tracks:
         }
         edges = []
         predictions = {}
-        recrops = []
+        alternatives = []
         neighbors_per_box = [0] * len(boxes)
         for key, track in recent.items():
             elapsed = now - track.seen_at
@@ -118,9 +148,9 @@ class Tracks:
                     # Prefer the better appearance match when two people cross.
                     edges.append((difference - overlap, index, key))
                 elif elapsed <= 0.18 and difference <= 0.27:
-                    alternate = index
+                    alternate = (index, overlap, difference)
             if neighbors == 1 and alternate is not None:
-                recrops.append((key, predicted, alternate))
+                alternatives.append((key, *alternate))
         taken = set()
         assigned = {}
         for _, index, key in sorted(edges):
@@ -128,15 +158,38 @@ class Tracks:
                 assigned[index] = key
                 taken.add(key)
         # Only an isolated one-to-one match can override the appearance check.
-        for key, predicted, index in recrops:
+        for key, index, overlap, difference in alternatives:
             if neighbors_per_box[index] != 1:
                 continue
-            previous = recent[key].last_signature
-            if (
-                previous is not None
-                and _shared_appearance(predicted, previous, boxes[index], signatures[index]) <= 0.11
-            ):
+            track = recent[key]
+            previous = track.last_signature
+            if previous is None:
+                continue
+            # During a turn the running appearance can lag behind the last
+            # strong detection. Extending an unknown track could delay a retry.
+            signature = signatures[index]
+            gradual = (
+                track.label.get("member")
+                and overlap >= 0.70
+                and difference <= 0.20
+                and np.abs(previous - signature).mean() <= 0.14
+            )
+            if gradual or _shared_appearance(predictions[key], previous, boxes[index], signature) <= 0.11:
                 assigned[index] = key
+
+        # Use BoT-SORT's background motion compensation only on a miss. Never
+        # move a displayed box to a prediction or wait for another observation.
+        previous_frame = self.camera_frame
+        self.camera_frame = None
+        if boxes:
+            gray = cv2.cvtColor(cv2.resize(image, (256, 144)), cv2.COLOR_RGB2GRAY)
+            self.camera_frame = gray, image.shape, now
+            if previous_frame is not None and len(assigned) < len(boxes):
+                old, shape, when = previous_frame
+                if shape == image.shape and 0 < now - when <= 0.18:
+                    prior = {k: t for k, t in recent.items() if t.seen_at == when}
+                    if prior.keys() - set(assigned.values()):
+                        self._recover(old, gray, shape, prior, boxes, signatures, assigned)
 
         for index, (box, appearance) in enumerate(zip(boxes, signatures)):
             key = assigned.get(index)
@@ -166,6 +219,34 @@ class Tracks:
         if weak_boxes:
             self._bridge(image, current, predictions, boxes, weak_boxes)
         return current
+
+    @staticmethod
+    def _recover(old, gray, shape, prior, boxes, signatures, assigned):
+        """Only rescue unique matches with consistent appearance in both views."""
+        motion = _camera_motion(old, gray, shape, (t.box for t in prior.values()))
+        if motion is None:
+            return
+        scale, dx, dy = motion
+        candidates = []
+        neighbors = [0] * len(boxes)
+        for key, track in prior.items():
+            x, y, r, b = track.box
+            projected = (x * scale + dx, y * scale + dy, r * scale + dx, b * scale + dy)
+            overlaps = [iou(projected, box) for box in boxes]
+            matches = [i for i, overlap in enumerate(overlaps) if overlap > 0.30]
+            for i in matches:
+                neighbors[i] += 1
+            if len(matches) == 1 and overlaps[matches[0]] >= 0.50:
+                candidates.append((key, matches[0]))
+        for key, i in candidates:
+            if neighbors[i] != 1 or i in assigned or key in assigned.values():
+                continue
+            track = prior[key]
+            if (
+                np.abs(signatures[i] - track.appearance).mean() <= 0.16
+                and np.abs(signatures[i] - track.last_signature).mean() <= 0.14
+            ):
+                assigned[i] = key
 
     def _bridge(self, image, current, predictions, strong, weak):
         """Borrow a box only for display. Repeated weak detections cannot keep a track alive."""

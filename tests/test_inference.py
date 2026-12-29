@@ -78,7 +78,7 @@ class InferenceTests(unittest.TestCase):
                 "member": None,
                 "outfit_id": None,
                 "outfit": None,
-                "outfit_status": "unknown",
+                "outfit_status": "rejected",
                 "box": list(self.boxes[1]),
             },
         )
@@ -101,7 +101,7 @@ class InferenceTests(unittest.TestCase):
             np.array([[0., 0., -1.], [0., 3., 1.]]),
         ]
         rejected, corrected = pipeline.classify(self.image, self.boxes[:2], include_rank=True)
-        self.assertEqual(rejected["outfit_status"], "unknown")
+        self.assertEqual(rejected["outfit_status"], "rejected")
         self.assertNotIn("_joint_evidence", rejected)
         self.assertEqual(corrected["outfit_id"], "dress")
 
@@ -114,7 +114,7 @@ class InferenceTests(unittest.TestCase):
         ]
         kept, blocked = pipeline.classify(self.image, self.boxes[:2])
         self.assertEqual(kept["outfit_id"], "coat")
-        self.assertEqual(blocked["outfit_status"], "unknown")
+        self.assertEqual(blocked["outfit_status"], "rejected")
 
     def test_crop_order_across_batches_and_empty_input(self):
         pipeline = Pipeline(cascade=False)
@@ -142,9 +142,23 @@ class InferenceTests(unittest.TestCase):
         self.assertEqual(observe(0.0, [9.0, 1.0]), "coat")
         self.assertEqual(observe(0.1, [3.8, 2.8]), "coat")
         # The visibility policy can withhold all evidence for known confusions.
-        rejected = dict(member=None, outfit_id=None, outfit_status="unknown")
+        rejected = dict(member=None, outfit_id=None, outfit_status="rejected")
         self.assertIsNone(history.apply(rejected, None, 0.2)["outfit_id"])
         self.assertIsNone(observe(0.3, [3.8, 2.8]))
+
+    def test_named_unknown_and_rejection_cannot_carry_a_ranked_label(self):
+        pipe = Pipeline(cascade=False)
+        pipe.detector.boxes = Mock(return_value=[(box, 0.9) for box in self.boxes[:3]])
+        pipe.open_set = Mock()
+        pipe.open_set.decide.side_effect = [None, ("unknown", "diana"), ("rejected", None)] * 2
+        pipe.joint.run.return_value = [np.array([[9., 1.]] * 3), np.zeros((3, 152)), np.ones((3, 1536))]
+        matched, unknown = pipe.predict(self.image)
+        self.assertEqual(matched["outfit_status"], "matched")
+        self.assertEqual(unknown, dict(member="diana", outfit_status="unknown", outfit_id=None,
+                                      outfit=None, box=list(self.boxes[1])))
+        labels = pipe.classify(self.image, self.boxes[:3], include_rank=True)
+        self.assertEqual(labels[2]["outfit_status"], "rejected")
+        self.assertTrue(all("_joint_evidence" not in p for p in labels[1:]))
 
 
 class VideoTests(unittest.TestCase):

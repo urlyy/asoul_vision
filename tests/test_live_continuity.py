@@ -37,13 +37,128 @@ def observation(name, first, second, *, threshold=4.0, weight=0.0, member="bella
         member=member if accepted else None,
         outfit_id=name if accepted else None,
         outfit=name if accepted else None,
-        outfit_status="matched" if accepted else "unknown",
+        outfit_status="matched" if accepted else "rejected",
         _ranked_outfit=name,
         _joint_evidence=(scores, second, threshold, weight),
     )
 
 
 class LiveContinuity(unittest.TestCase):
+    def unknown_scene(self):
+        self.image = np.full((220, 320, 3), 70, np.uint8)
+        self.box = (5, 5, 95, 185)
+        self.pipe.detector.strong = [(self.box, 0.9)]
+        unknown = dict(outfit_status="unknown", member="bella", outfit=None, outfit_id=None)
+        self.pipe.classify.return_value = [unknown]
+        return unknown
+
+    def pose(self, index):
+        frame = self.image.copy()
+        x = 15 + 10 * index
+        frame[30:160, x:x+19] = 130
+        return frame
+
+    def confirm_unknown(self):
+        for i in range(3):
+            self.assertFalse(self.live.update(self.pose(i), timestamp=i / 5))
+        shown = self.live.update(self.pose(3), timestamp=.6)
+        self.live.update(self.pose(4), timestamp=.8)
+        self.live.update(self.pose(5), timestamp=1)
+        self.assertEqual(shown[0]["member"], "bella")
+        self.assertIsNone(shown[0]["outfit_id"])
+        self.assertNotIn("_unknown_view", shown[0])
+        return shown[0]["track_id"]
+
+    def test_unknown_with_a_strong_catalog_rival_takes_longer(self):
+        unknown = self.unknown_scene()
+        unknown["_catalog_conflict"] = True
+        for i in range(10):
+            self.assertFalse(self.live.update(self.pose(i % 6), timestamp=i / 5))
+        frame = self.pose(0)
+        frame[30:160, 36:64] = 140
+        (shown,) = self.live.update(frame, timestamp=2)
+        self.assertEqual(shown["outfit_status"], "unknown")
+        self.assertNotIn("_catalog_conflict", shown)
+
+    def test_unknown_requires_distinct_views_over_time_and_resets_on_member_change(self):
+        unknown = self.unknown_scene()
+        key = self.confirm_unknown()
+        self.pipe.classify.return_value = [dict(unknown, member="diana")]
+        self.live.update(self.pose(4), timestamp=1.2)
+        self.live.update(self.pose(3), timestamp=1.4)
+        self.assertFalse(self.live.update(self.pose(2), timestamp=1.5))
+        self.assertEqual(self.live.tracks.recent[key].outfit_history.pending_member, "diana")
+        self.pipe.classify.return_value = [dict(unknown, member=None, outfit_status="rejected")]
+        self.assertFalse(self.live.update(self.pose(1), timestamp=1.7))
+        self.assertIsNone(self.live.tracks.recent[key].outfit_history.pending_member)
+
+    def test_repeated_stills_brightness_changes_and_overlays_do_not_add_votes(self):
+        self.unknown_scene()
+        for i in range(20):
+            frame = self.pose(i % 2) + (i % 3) * 6
+            frame[:20, :20] = i
+            self.assertFalse(self.live.update(frame, timestamp=i / 5))
+        self.assertLessEqual(len(next(iter(self.live.tracks.recent.values())).outfit_history.views), 2)
+
+    def test_detection_jitter_over_a_static_person_is_not_motion(self):
+        self.unknown_scene()
+        still = self.image.copy()
+        still[:, ::6] = 245
+        for i in range(15):
+            shift = (i % 5) - 2
+            self.pipe.detector.strong = [((5 + shift, 5, 95 + shift, 185), .9)]
+            self.assertFalse(self.live.update(still, timestamp=i / 5))
+
+    def test_unknown_expires_if_inference_stalls_or_frame_freezes(self):
+        for stalled in (False, True):
+            self.live.reset()
+            self.unknown_scene()
+            self.confirm_unknown()
+            if stalled:
+                self.live.future = Future()
+            for i in range(6, 14):
+                shown = self.live.update(self.pose(3), timestamp=i / 5)
+            self.assertFalse(shown)
+
+    def test_known_or_weak_frame_interrupts_unknown_votes(self):
+        unknown = self.unknown_scene()
+        for i in range(5):
+            self.assertFalse(self.live.update(self.pose(i % 2), timestamp=i / 5))
+        self.pipe.classify.return_value = [observation("coat", 8.0, 1.0)]
+        (shown,) = self.live.update(self.pose(5), timestamp=1)
+        self.assertEqual(shown["outfit_id"], "coat")
+        self.pipe.classify.return_value = [unknown]
+        for i in range(6, 11):
+            self.live.update(self.pose(i % 6), timestamp=i / 5)
+        self.pipe.detector.strong = []
+        self.pipe.detector.weak = [(self.box, 0.25)]
+        self.assertFalse(self.live.update(self.pose(5), timestamp=2.2))
+        self.assertTrue(all(not t.outfit_history.views for t in self.live.tracks.recent.values()))
+
+    def test_frame_only_updates_without_waiting_for_the_tracker(self):
+        image = np.zeros((220, 320, 3), np.uint8)
+        self.pipe.detector.strong = [((5, 5, 95, 185), 0.9)]
+        unknown = dict(outfit_status="unknown", member="bella", outfit=None, outfit_id=None)
+        self.pipe.classify.side_effect = [[unknown], [dict(unknown, member=None, outfit_status="rejected")]]
+        live = Live(self.pipe, asynchronous=True, temporal=False)
+        self.addCleanup(live.close)
+        self.assertEqual(live.update(image, timestamp=0)[0]["outfit_status"], "unknown")
+        self.assertFalse(live.update(image + 1, timestamp=0.05))
+
+    def test_shrinking_box_cancels_unknown_votes_and_delayed_results(self):
+        unknown = self.unknown_scene()
+        key = self.confirm_unknown()
+        small = (13, 22, 86, 167)
+        self.live.future = Future()
+        self.live.unknown_sources = {key: 1.01}
+        self.pipe.detector.strong = [(small, 0.9)]
+        self.assertFalse(self.live.update(self.pose(5), timestamp=1.1))
+        self.assertIn(key, self.live.tracks.recent)
+        self.pipe.detector.strong = [(self.box, 0.9)]
+        self.live.future.set_result(([key], [unknown]))
+        self.assertFalse(self.live.update(self.pose(4), timestamp=1.2))
+        self.assertFalse(self.live.update(self.pose(3), timestamp=1.4))
+
     def setUp(self):
         self.image = np.zeros((100, 160, 3), np.uint8)
         self.box = (5, 5, 45, 95)
@@ -67,6 +182,25 @@ class LiveContinuity(unittest.TestCase):
         self.assertEqual(result["people"][0]["outfit_id"], "coat")
         monitor.return_value.grab.assert_called_once_with()
         monitor.return_value.close.assert_called_once_with()
+
+    def test_gradual_appearance_change_keeps_a_confirmed_label(self):
+        self.pipe.detector.strong = [(self.box, 0.9)]
+        (first,) = self.live.update(self.image, timestamp=0)
+        self.live.update(self.image + 20, timestamp=0.1)
+        # The last step is small, although the running average now lags behind.
+        (current,) = self.live.update(self.image + 52, timestamp=0.2)
+        self.assertEqual(current["track_id"], first["track_id"])
+        self.assertEqual(current["outfit_id"], "coat")
+        self.pipe.classify.assert_called_once()
+
+    def test_gradual_change_does_not_delay_reclassification_of_an_unknown(self):
+        self.pipe.detector.strong = [(self.box, 0.9)]
+        self.pipe.classify.side_effect = [[observation("coat", 2.0, 1.0)], [observation("coat", 8.0, 1.0)]]
+        self.assertFalse(self.live.update(self.image, timestamp=0))
+        self.assertFalse(self.live.update(self.image + 20, timestamp=0.1))
+        (current,) = self.live.update(self.image + 52, timestamp=0.2)
+        self.assertEqual(current["outfit_id"], "coat")
+        self.assertEqual(self.pipe.classify.call_count, 2)
 
     def test_weak_box_requires_verification_and_never_refreshes_a_track(self):
         self.pipe.detector.weak = [(self.box, 0.3)]
@@ -181,6 +315,59 @@ class LiveContinuity(unittest.TestCase):
 
 
 class TrackContinuity(unittest.TestCase):
+    def test_camera_pan_recovers_current_box_without_waiting_or_extrapolating(self):
+        image = np.random.default_rng(7).integers(0, 256, (144, 256, 3), dtype=np.uint8)
+        box = (75, 34, 95, 116)
+        moved = (87, 34, 107, 116)
+        tracker = Tracks()
+        (key,) = tracker.update(image, [box], timestamp=0)
+        tracker.recent[key].label = {"member": "bella"}
+        shifted = np.roll(image, 12, axis=1)
+        current = tracker.update(shifted, [moved], timestamp=1 / 60)
+        self.assertEqual(list(current), [key])
+        self.assertEqual(current[key].box, moved)
+        self.assertEqual(current[key].label["member"], "bella")
+        with patch("asoul_vision.tracking._camera_motion") as estimate:
+            self.assertEqual(list(tracker.update(shifted, [moved], timestamp=2 / 60)), [key])
+            estimate.assert_not_called()
+        tracker.clear()
+        self.assertIsNone(tracker.camera_frame)
+
+    def test_camera_pan_rejects_ambiguous_stale_or_changed_people(self):
+        image = np.zeros((144, 256, 3), np.uint8)
+        box = (75, 34, 95, 116)
+        moved = (115, 34, 135, 116)
+        for prior, boxes, now, change in (
+            ([box], [moved, (119, 34, 139, 116)], 0.05, False),
+            ([box, (79, 34, 99, 116)], [moved], 0.05, False),
+            ([box], [moved], 0.20, False),
+            ([box], [moved], 0.05, True),
+        ):
+            with self.subTest(prior=prior, boxes=boxes, now=now, change=change):
+                tracker = Tracks()
+                original = tracker.update(image, prior, timestamp=0)
+                with patch("asoul_vision.tracking._camera_motion", return_value=(1, 40, 0)):
+                    current = tracker.update(image + (180 if change else 0), boxes, timestamp=now)
+                self.assertTrue(current.keys().isdisjoint(original))
+
+    def test_recent_appearance_alone_cannot_override_an_uncertain_match(self):
+        box = (0, 0, 40, 80)
+        neighbor = (10, 0, 50, 80)
+        image = np.zeros((80, 60, 3), np.uint8)
+        for mid, end, boxes, now in (
+            (20, 58, [box], 0.2),  # abrupt change since the last frame
+            (35, 68, [box], 0.2),  # too far from the running average
+            (20, 52, [neighbor], 0.2),  # insufficient overlap
+            (20, 52, [box, neighbor], 0.2),  # competing detections
+            (20, 52, [box], 0.3),  # stale observation
+        ):
+            with self.subTest(mid=mid, end=end, boxes=boxes, now=now):
+                tracker = Tracks()
+                (key,) = tracker.update(image, [box], timestamp=0)
+                tracker.recent[key].label = {"member": "bella"}
+                tracker.update(image + mid, [box], timestamp=0.1)
+                self.assertNotIn(key, tracker.update(image + end, boxes, timestamp=now))
+
     def test_tracker_reuses_a_short_occlusion_but_drops_a_replacement(self):
         tracker = Tracks()
         image = np.zeros((24, 24, 3), dtype=np.uint8)

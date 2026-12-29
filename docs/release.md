@@ -64,7 +64,9 @@ uv run python tools/release_inputs.py --local
 uv run python tools/release_inputs.py --build both
 ```
 
-`--local` 仅检查五处版本、衣款表、模型和发布文件名。`--build lite` 可在只有模型清单的源码目录单独执行。`--build full` 要求完整权重。`both` 先做 Lite 再做 Full，结果分别保存到 `dist/release/v版本号/`。Tauri 自身的输出目录会复用同一文件名。本地未签名 Full 使用 zlib 缩短打包时间，正式签名包保留 LZMA 压缩，文件大小会有差异。
+`--local` 离线核对五处版本、六个运行文件和复核策略，用 CPU 逐个加载分类器，检查成员与衣款 ID、类别顺序、主模型的未知衣款与局部成员复核分支以及输出维度。通过后列出预期发布文件名。验收候选目录时用 `uv run python tools/release_inputs.py --local --models 候选目录`，不会修改现用模型。
+
+`--build lite` 可在只有模型清单的源码目录单独执行。`--build full` 要求完整权重。`both` 先做 Lite 再做 Full，结果分别保存到 `dist/release/v版本号/`。Tauri 自身的输出目录会复用同一文件名。本地未签名 Full 使用 zlib 缩短打包时间，正式签名包保留 LZMA 压缩，文件大小会有差异。
 
 | 版本 | 模型目录 | 更新文件 |
 | --- | --- | --- |

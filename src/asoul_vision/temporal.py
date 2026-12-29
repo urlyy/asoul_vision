@@ -1,7 +1,21 @@
-"""Hold a verified outfit through a brief confidence drop on the same track."""
+"""Accumulate independent views on one track and bridge brief confidence drops."""
 
+import numpy as np
 
 EVIDENCE_HALF_LIFE = 0.75
+UNKNOWN_VIEWS = 3
+UNKNOWN_MIN_SPAN = 0.6
+CONFLICT_VIEWS = 5
+CONFLICT_MIN_SPAN = 2.0
+UNKNOWN_WINDOW = 3.0
+UNKNOWN_MAX_GAP = 1.5
+
+
+def distinct_view(view, previous):
+    """Ignore uniform changes in exposure and small, localized overlays."""
+    delta = view - previous
+    residual = np.abs(delta - np.median(delta, axis=(0, 1)))
+    return np.minimum(residual, 0.20).mean() >= 0.025
 
 
 class OutfitHistory:
@@ -13,10 +27,49 @@ class OutfitHistory:
         self.confirmed_at = 0.0
         self.challenger = None
         self.leads = {}
+        self._clear_unknown()
+
+    def _clear_unknown(self):
+        self.pending_member = None
+        self.pending_at = None
+        self.last_view = None
+        self.views = []
+        self.unknown_confirmed = False
+
+    def expired(self, now):
+        return self.pending_at is not None and not 0 <= now - self.pending_at <= UNKNOWN_MAX_GAP
+
+    def _unknown(self, label, observation, now):
+        member = label["member"]
+        conflict = label.pop("_catalog_conflict", False)
+        if self.pending_member != member or self.expired(now):
+            self.clear()
+        if observation is not None and (self.pending_at is None or now > self.pending_at):
+            _, view = observation
+            self.views = [v for v in self.views if now - v[0] <= UNKNOWN_WINDOW]
+            if all(distinct_view(view, old) for _, old, _ in self.views):
+                self.pending_member, self.pending_at = member, now
+                self.last_view = observation
+                self.views.append((now, view, conflict))
+                # A probable catalog match can be a colour variant, but a brief
+                # lighting change should not be enough to announce one.
+                clear = [t for t, _, competing in self.views if not competing]
+                if (
+                    (not conflict and len(clear) >= UNKNOWN_VIEWS and now - clear[0] >= UNKNOWN_MIN_SPAN)
+                    or (len(self.views) >= CONFLICT_VIEWS and now - self.views[0][0] >= CONFLICT_MIN_SPAN)
+                ):
+                    self.unknown_confirmed = True
+        if self.unknown_confirmed:
+            return label
+        return dict(label, member=None, outfit_status="rejected")
 
     def apply(self, label, ranked, now):
         """Fuse per-rival margins from verified views, never logits from different heads."""
         evidence = label.pop("_joint_evidence", None)
+        view = label.pop("_unknown_view", None)
+        if label.get("outfit_status") == "unknown" and label.get("member"):
+            return self._unknown(label, view, now)
+        self._clear_unknown()
         if evidence is None:
             # The reviewer explicitly withheld evidence for an ambiguous pair.
             self.clear()

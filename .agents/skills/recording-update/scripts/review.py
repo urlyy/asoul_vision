@@ -91,7 +91,9 @@ class Handler(BaseHTTPRequestHandler):
             oid, status = data["id"], data["status"]
             if (
                 key not in frames
-                or oid not in catalog
+                or (oid not in catalog and not (
+                    status in (0, 2) and key.split("/")[-1] == oid and oid.startswith("unknown-")
+                ))
                 or type(status) is not int
                 or status not in (0, 1, 2)
             ):

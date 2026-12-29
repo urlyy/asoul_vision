@@ -77,7 +77,7 @@ def suggest_frame(store, sheets):
         if _needs_label(sheet):
             prediction = next(predictions)
             member, ident = prediction.get("member"), prediction.get("outfit_id")
-            if member in MEMBERS and (not sheet.member or sheet.member == member):
+            if ident and member in MEMBERS and (not sheet.member or sheet.member == member):
                 if store.catalog.contains(member, ident):
                     draft.member, draft.outfit_id = member, ident
         by_sheet.setdefault(sheet.id, []).append(draft)

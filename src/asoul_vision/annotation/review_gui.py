@@ -72,12 +72,6 @@ def _run_ai(db_path, catalog_path, groups, progress, cancelled):
     return processed, updated, failed, errors[:3]
 
 
-def _sync(dataset, catalog_path):
-    from ..dataset.sync import sync_dataset
-
-    return sync_dataset(dataset, catalog_path=catalog_path)
-
-
 class ReviewWindow(QMainWindow):
     def __init__(self, store):
         super().__init__()
@@ -88,7 +82,6 @@ class ReviewWindow(QMainWindow):
         self.regions = []
         self.active = -1
         self.future = None
-        self.syncing = False
         self.icons = {}
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.timer = QTimer(self)
@@ -109,9 +102,6 @@ class ReviewWindow(QMainWindow):
         sidebar.addWidget(self.images, 1)
         self.remove_image = self.button("删除图片…", self.delete_image)
         sidebar.addWidget(self.remove_image)
-        self.sync_button = self.button("同步训练数据", self.start_sync)
-        self.sync_button.setToolTip("同步审核结果至训练数据集，不启动训练。")
-        sidebar.addWidget(self.sync_button)
         self.bulk_button = self.button("批量 AI 补标", self.start_bulk_ai)
         self.bulk_button.setToolTip("补全待确认图片中的空标签和矩形蒙版，保留人工编辑。")
         sidebar.addWidget(self.bulk_button)
@@ -602,18 +592,10 @@ class ReviewWindow(QMainWindow):
         else:
             self.refresh(self.key, fallback=self.images.currentRow())
 
-    def start_sync(self):
-        self.end_drawing()
-        self.syncing = True
-        self.future = self.worker.submit(_sync, self.store.dataset, self.store.catalog.path)
-        self.centralWidget().setEnabled(False)
-        self.statusBar().showMessage("正在同步已通过的标注…")
-        self.timer.start(100)
-
     def finish_job(self):
         if self.future is None:
             return
-        if not self.syncing and not self.cancelled.is_set():
+        if not self.cancelled.is_set():
             while not self.progress.empty():
                 self.dialog.setValue(self.progress.get())
         if not self.future.done():
@@ -621,23 +603,16 @@ class ReviewWindow(QMainWindow):
         self.timer.stop()
         future, self.future = self.future, None
         self.centralWidget().setEnabled(True)
-        syncing, self.syncing = self.syncing, False
-        if not syncing:
-            self.dialog.close()
-            self.dialog.deleteLater()
-            self.refresh(self.key, reveal=True)
+        self.dialog.close()
+        self.dialog.deleteLater()
+        self.refresh(self.key, reveal=True)
         try:
-            result = future.result()
-            if syncing:
-                message = ("同步完成 · {images} 张图片 · {people} 个人物 · 新增 {added} · "
-                           "更新 {updated} · 删除 {removed} · 不变 {unchanged}").format(**result)
-            else:
-                processed, updated, failed, errors = result
-                message = f"已处理 {processed} 张，更新 {updated} 张，失败 {failed} 张。"
-                if errors:
-                    self.report(message + "\n" + "\n".join(errors))
-                if not updated and not failed:
-                    message += " 当前无需补标或未检测到人物，可手动框选。"
+            processed, updated, failed, errors = future.result()
+            message = f"已处理 {processed} 张，更新 {updated} 张，失败 {failed} 张。"
+            if errors:
+                self.report(message + "\n" + "\n".join(errors))
+            if not updated and not failed:
+                message += " 当前无需补标或未检测到人物，可手动框选。"
             self.statusBar().showMessage(message, 16000)
         except Exception as error:
             self.statusBar().clearMessage()

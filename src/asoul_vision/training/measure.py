@@ -56,13 +56,13 @@ def external(pipe, path):
         result.update(
             full_false_images=int(bool(shown)),
             full_false_boxes=len(shown),
-            crop_false_images=int(bool(one[0].get("outfit_id"))),
+            crop_false_images=int(bool(one[0].get("member"))),
         )
     return dict(result)
 
 
 def evaluate(args, pipe):
-    from .evaluate_catalog_pipeline import camera_views, score
+    from .evaluate_catalog_pipeline import camera_views, score, score_cards
     from .evaluate_catalog_pipeline import evaluate as full
     from .person.samples import Examples
 
@@ -83,9 +83,14 @@ def evaluate(args, pipe):
         data = Examples(args.dataset)
         for split in ("val", "test") if args.split == "both" else (args.split,):
             rows = data.full_frames(split)
-            if not rows:
+            partial = [r for r in data.rows.values()
+                       if r["split"] == split and r.get("annotation_scope") == "outfit_cards"]
+            if not rows and (args.camera or not partial):
                 raise ValueError(f"No complete frames in {split}")
-            results[split] = full(pipe, rows, args.dataset)
+            if rows:
+                results[split] = full(pipe, rows, args.dataset)
+            if partial:
+                results[f"{split}_cards"] = score_cards(pipe, partial, args.dataset)
             if args.camera:
                 for key, ratio in (("upper22", 0.22), ("upper32", 0.32), ("half", None)):
                     results[f"{split}_{key}"] = score(pipe, camera_views(data, split, ratio))

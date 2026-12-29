@@ -112,19 +112,25 @@ export async function getVideo(client, bvid) {
 }
 
 export async function tracks(client, bvid, cid) {
+  // Ask for all DASH tiers. Advertised qualities may be unavailable to this session.
   const { dash, accept_quality, accept_description } = await client.video.playurl({
-    bvid, cid, fnval: 16 | 4048, fourk: 1,
+    bvid, cid, qn: 127, fnval: 4048, fourk: 1,
   });
-  const video = bestTrack(dash?.video);
+  const video = bestTrack(dash?.video?.filter(item => item?.height > 0));
   const audio = bestTrack(dash?.flac?.audio ? [dash.flac.audio] : []) ??
     bestTrack(dash?.dolby?.audio ?? []) ?? bestTrack(dash?.audio ?? []);
-  const index = accept_quality?.indexOf(video?.id);
-  return { video, audio, quality: accept_description?.[index] ?? video?.id ?? null };
+  const index = accept_quality?.findIndex(id => Number(id) === Number(video?.id));
+  const quality = accept_description?.[index] ?? video?.id ?? null;
+  const videoInfo = video && {
+    quality, qualityId: video.id, width: video.width, height: video.height,
+    frameRate: video.frameRate ?? video.frame_rate, bandwidth: video.bandwidth, codecs: video.codecs,
+  };
+  return { video, audio, quality, videoInfo };
 }
 
 function bestTrack(items = []) {
   return items.filter(item => item && trackUrls(item).length)
-    .sort((left, right) => right.id - left.id || right.bandwidth - left.bandwidth)[0];
+    .sort((left, right) => right.id - left.id || (right.bandwidth ?? 0) - (left.bandwidth ?? 0))[0];
 }
 
 function trackUrls(track) {

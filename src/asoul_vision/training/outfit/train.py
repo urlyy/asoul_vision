@@ -144,19 +144,31 @@ def fit(args):
         history=[],
     )
     net = OutfitClassifier(args.backbone, pairs).to(device)
+    warm = getattr(args, "initial", None)
+    if warm:
+        checkpoint = torch.load(warm, weights_only=True, map_location="cpu")
+        if ([tuple(p) for p in checkpoint["pairs"]] != pairs
+                or checkpoint["backbone_sha256"] != report["backbone_sha256"]
+                or checkpoint["config_sha256"] != report["config_sha256"]):
+            raise ValueError("Initial classifier requires identical outfit IDs and backbone")
+        params = net.state_dict()
+        params.update(checkpoint["state"])
+        net.load_state_dict(params)
+        report["initial_sha256"] = digest(warm)
+        del checkpoint, params
     net.encoder.requires_grad_(False)
     upper = list(net.encoder.layer[-4:].parameters()) + list(net.encoder.norm.parameters())
     opt = torch.optim.AdamW(
         [
-            {"params": [*net.head.parameters(), *net.foreground.parameters()], "lr": 0.0008},
-            {"params": upper, "lr": 0.000035},
+            {"params": [*net.head.parameters(), *net.foreground.parameters()], "lr": 0.00008 if warm else 0.0008},
+            {"params": upper, "lr": 0.000004 if warm else 0.000035},
         ],
         weight_decay=0.025,
     )
     best = -1.0
     print(f"Training {len(labels)} annotated people on {device}", flush=True)
     for epoch in range(1, args.epochs + 1):
-        if epoch == 3:
+        if epoch == (1 if warm else 3):
             for param in upper:
                 param.requires_grad_(True)
         if epoch in (8, 11):
@@ -218,6 +230,7 @@ if __name__ == "__main__":
     parser.add_argument("--dataset", type=Path, default=Path("dataset"))
     parser.add_argument("--selection", type=Path)
     parser.add_argument("--backbone", type=Path, required=True)
+    parser.add_argument("--initial", type=Path, help="Same-backbone checkpoint with identical classes")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--seed", type=int, default=1211)
     parser.add_argument("--batch", type=int, default=28)

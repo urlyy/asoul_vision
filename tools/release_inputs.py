@@ -1,4 +1,4 @@
-"""Stage only the pinned model set, then verify the exact Windows release assets."""
+"""Check the desktop model set, then build or verify release assets."""
 import argparse
 import json
 import os
@@ -13,7 +13,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from asoul_vision.assets import digest, verify_models, write_json  # noqa: E402
+from asoul_vision.assets import CLASSIFIERS, digest, verify_models, write_json  # noqa: E402
 from asoul_vision.catalog import load_outfits  # noqa: E402
 
 MODELS = ROOT / "models"
@@ -55,6 +55,37 @@ def version_tag():
         raise ValueError(f"Inconsistent release versions {sorted(versions)}")
     return "v" + version
 
+
+def classifier_interface(path):
+    """Read one graph at a time. Publishing existing builds does not require ONNX Runtime."""
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    net = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+    return net.get_modelmeta().custom_metadata_map, [output.shape[1:] for output in net.get_outputs()]
+
+
+def check_classifiers(folder, outfits):
+    """Reject partial catalogs and experimental heads before packaging a desktop model set."""
+    from asoul_vision.open_set import OpenSet
+
+    expected = {(row["member"], key) for key, row in outfits.items()}
+    order = None
+    for name in CLASSIFIERS:
+        meta, shapes = classifier_interface(folder / name)
+        pairs = json.loads(meta["pairs"])
+        if len(pairs) != len(expected) or set(map(tuple, pairs)) != expected:
+            raise ValueError(f"{name}: member and outfit IDs do not match the catalog")
+        if order is None:
+            order = pairs
+            if "open_set" not in meta or "portrait_check" not in meta:
+                raise ValueError(f"{name}: missing open-set or portrait checks")
+            policy = OpenSet(meta, pairs)
+            if shapes != [[len(pairs)], [policy.evidence_width], [1536]]:
+                raise ValueError(f"{name}: unexpected output shapes {shapes}")
+        elif pairs != order or not shapes or shapes[0] != [len(pairs)]:
+            raise ValueError(f"{name}: class order or output width differs from the primary model")
 
 
 def edition_info(edition, repo=MODEL_REPO):
@@ -210,16 +241,23 @@ def main():
     cli.add_argument("tag", nargs="?", default=version_tag())
     group = cli.add_mutually_exclusive_group(required=True)
     group.add_argument("--local", action="store_true", help="Offline preflight only")
+    cli.add_argument("--models", type=Path, help="Check a candidate directory with --local")
     group.add_argument("--build", choices=(*EDITIONS, "both"), help="Build Windows NSIS packages")
     group.add_argument("--publish", action="store_true", help="Verify and publish Windows and macOS release files")
     cli.add_argument("--signed", action="store_true", help="Sign update installers with the configured key")
     args = cli.parse_args()
     if args.tag != version_tag():
         cli.error(f"Expected {version_tag()}")
-    load_outfits(ROOT / "catalog/outfits.json")
+    if args.models and not args.local:
+        cli.error("--models is only valid with --local")
+    outfits = load_outfits(ROOT / "catalog/outfits.json")
     folder = ROOT / "dist/release" / args.tag
     if args.local:
-        verify_models(MODELS)
+        models = args.models or MODELS
+        manifest = verify_models(models)
+        check_classifiers(models, outfits)
+        size = sum(entry["size"] for entry in manifest.values())
+        print(f"{len(outfits)} outfits, {len(manifest)} files, {size:,} bytes")
         print(args.tag, *outputs(args.tag), sep="\n")
     elif args.publish:
         publish(args.tag, folder)

@@ -26,10 +26,10 @@ async function overlay() {
     performance: { now: () => time },
     requestAnimationFrame(callback) { animation = callback; return 1; },
   });
-  return (ms, left, scene = 0, right = left + 180) => {
+  return (ms, left, scene = 0, right = left + 180, id = 1, outfit = 'coat') => {
     time = ms;
-    const people = left === null ? [] : [
-      { track_id: 1, member: 'bella', box: [left, 10, right, 710] },
+    const people = Array.isArray(left) ? left : left === null ? [] : [
+      { track_id: id, member: 'bella', outfit_id: outfit, box: [left, 10, right, 710] },
     ];
     listener({ payload: { people, scene_generation: scene, width: 1920, height: 1080 } });
     const paint = animation;
@@ -38,6 +38,24 @@ async function overlay() {
     return boxes;
   };
 }
+
+test('a unique same-outfit replacement follows the current frame without a confirmation delay', async () => {
+  const frame = await overlay();
+  frame(0, 150);
+  assert.deepEqual(frame(16, 180, 0, 360, 2), [[180, 10, 360, 710]]);
+  assert.deepEqual(frame(32, 205, 0, 385, 3, 'skirt'), [[180, 10, 360, 710]]);
+  assert.deepEqual(frame(48, 220, 0, 400, 3, 'skirt'), [[220, 10, 400, 710]]);
+});
+
+test('nearby duplicates still need confirmation', async () => {
+  const frame = await overlay();
+  frame(0, 150);
+  const people = [2, 3].map(id => ({
+    track_id: id, member: 'bella', outfit_id: 'coat', box: [id * 20 + 110, 10, id * 20 + 290, 710],
+  }));
+  assert.equal(frame(16, people).length, 1);
+  assert.equal(frame(32, people).length, 2);
+});
 
 test('a moving box follows the latest measurement with bounded smoothing', async () => {
   const frame = await overlay();
@@ -57,6 +75,14 @@ test('one noisy edge is damped without shifting the opposite side', async () => 
   assert.ok(right > 1200 && right <= 1204);
   const [[next]] = frame(66, 420, 0, 1200);
   assert.ok(next >= 420 && next < left);
+});
+
+test('motion during a zoom follows both measured edges, even after a damped resize', async () => {
+  const frame = await overlay();
+  frame(0, 200, 0, 420);
+  frame(16, 160, 0, 460);
+  assert.deepEqual(frame(32, 172, 0, 505), [[172, 10, 505, 710]]);
+  assert.deepEqual(frame(48, 130, 0, 495), [[130, 10, 495, 710]]);
 });
 
 test('brief dropouts are tolerated but cuts and old boxes clear promptly', async () => {

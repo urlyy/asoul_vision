@@ -643,7 +643,7 @@ async function showArchive(route = "") {
     render(1, true);
     search.focus();
   };
-  recordings.replaceChildren(node("h1", "录播清单"), filters, summary, list, pager);
+  recordings.replaceChildren(node("h1", "录播清单（只收录 3D 回）"), filters, summary, list, pager);
   render(number, false);
 }
 

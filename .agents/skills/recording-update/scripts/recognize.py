@@ -1,3 +1,4 @@
+import base64
 import os
 import json
 import shutil
@@ -50,9 +51,129 @@ def parts_for(bv, request):
     return clean or content
 
 
+def signature(image, box):
+    """A compact colour and layout descriptor stored only in the local checkpoint."""
+    import cv2
+
+    x, y, r, b = box
+    crop = cv2.resize(image[y:b, x:r], (48, 64), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(crop[16:56, 10:38], cv2.COLOR_RGB2HSV)
+    parts = []
+    for band in np.split(hsv, 2):
+        h, s, v = cv2.split(band)
+        hue = np.where((s < 45) | (v < 50), 12, ((h + 7) // 15) % 12)
+        bins = hue * 3 + np.digitize(v, [85, 180])
+        parts.extend(np.bincount(bins.ravel(), minlength=39).tolist())
+    return parts
+
+
+def descriptor(person):
+    def unit(x):
+        return x / max(np.linalg.norm(x), 1.e-6)
+
+    colour = unit(np.sqrt(np.asarray(person["signature"], np.float32)))
+    visual = np.frombuffer(base64.b64decode(person["appearance"], validate=True), np.int8)
+    return unit(np.concatenate([unit(visual.astype(np.float32)), 1.2 * colour]))
+
+
+def cluster(items):
+    """Average linkage with a cannot-link constraint for simultaneous outfits."""
+    vectors = np.stack([descriptor(item[3]) for item in items])
+    times = np.array([item[0] for item in items])
+    clusters = []
+    # Limit the pairwise matrix even when an entire recording is a new outfit.
+    for start in range(0, len(items), 384):
+        clusters.extend([[i] for i in range(start, min(start + 384, len(items)))])
+        active = clusters[-768:]
+        means = np.stack([vectors[group].mean(0) for group in active])
+        similarity = means @ means.T
+        seen = {}
+        for i, group in enumerate(active):
+            for t in times[group]:
+                peers = seen.setdefault(t, [])
+                peers.append(i)
+                similarity[i, peers] = similarity[peers, i] = -np.inf
+        while True:
+            i, j = np.unravel_index(similarity.argmax(), similarity.shape)
+            if similarity[i, j] < 0.50:
+                break
+            a, b = len(active[i]), len(active[j])
+            merged = (similarity[i] * a + similarity[j] * b) / (a + b)
+            similarity[i] = similarity[:, i] = merged
+            similarity[j] = similarity[:, j] = -np.inf
+            active[i].extend(active[j])
+            active[j].clear()
+        clusters = [group for group in clusters if group]
+    for group in clusters:
+        yield [items[i] for i in sorted(group)]
+
+
+def confirmed_views(group, interval):
+    """Require three distinct views in five sampling positions on one part."""
+    from itertools import combinations
+
+    from asoul_vision.temporal import distinct_view
+
+    vectors = [descriptor(item[3]) for item in group]
+    views = []
+    for *_, person in group:
+        data = person.get("view")
+        if data:
+            pixels = np.frombuffer(base64.b64decode(data, validate=True), dtype=np.uint8)
+            views.append(pixels.reshape(10, 6, 3).astype("f") / 255)
+        else:
+            views.append(None)
+
+    def independent(i, j):
+        if not 0.50 <= vectors[i] @ vectors[j] < 0.995:
+            return False
+        if views[i] is None or views[j] is None:
+            # An old checkpoint lacks raw view fingerprints. Require the
+            # appearance itself to change, not just a histogram bin.
+            a, b = vectors[i][:768], vectors[j][:768]
+            return a @ b < 0.995 * np.linalg.norm(a) * np.linalg.norm(b)
+        return distinct_view(views[i], views[j])
+
+    confirmed = set()
+    for i, (_, page, second, _) in enumerate(group):
+        window = []
+        for j in range(i + 1, len(group)):
+            _, part, when, _ = group[j]
+            if part != page or when - second > 4 * interval:
+                break
+            if when > second:
+                window.append(j)
+        for j, k in combinations(window, 2):
+            if group[j][2] < group[k][2] and independent(i, j) and independent(i, k) and independent(j, k):
+                confirmed.update((i, j, k))
+    return [group[i] for i in sorted(confirmed)]
+
+
+def grouped_hits(hits, interval=5):
+    grouped = {}
+    for key, items in hits.items():
+        if key.startswith("unknown-"):
+            for i, group in enumerate(cluster(items)):
+                verified = confirmed_views(group, interval)
+                if verified:
+                    grouped[f"{key}-{i}"] = verified
+        else:
+            grouped[key] = items
+    return grouped
+
+
 def remember(hits, row):
-    for person in {x["outfit_id"]: x for x in row["people"]}.values():
-        hits.setdefault(person["outfit_id"], []).append(
+    seen = set()
+    for person in row["people"]:
+        key = person["outfit_id"]
+        if not key:
+            if not person["member"] or person["outfit_status"] != "unknown":
+                continue
+            key = "unknown-" + person["member"]
+        elif key in seen:
+            continue
+        seen.add(key)
+        hits.setdefault(key, []).append(
             (row["second"], row["page"], row["part_second"], person)
         )
 
@@ -64,8 +185,12 @@ def gallery(bv, hits, cache):
     for oid, items in hits.items():
         person = items[0][3]
         frames = []
-        for i in sorted({0, (len(items) - 1) // 2, len(items) - 1}):
-            t, page, sec, _ = items[i]
+        representative = (len(items) - 1) // 2
+        if not person["outfit_id"] and len(items) > 2:
+            vectors = np.stack([descriptor(p) for _, _, _, p in items])
+            representative = 1 + int((vectors[1:-1] @ vectors.mean(0)).argmax())
+        for i in sorted({0, representative, len(items) - 1}):
+            t, page, sec, target = items[i]
             dest = folder / f"{t}.jpg"
             if not dest.exists():
                 tmp = dest.with_suffix(".tmp")
@@ -79,7 +204,8 @@ def gallery(bv, hits, cache):
                     if i == 0
                     else "末次"
                     if i == len(items) - 1
-                    else "中间",
+                    else "代表",
+                    box=target["box"],
                     second=t,
                     page=page,
                     part_second=sec,
@@ -89,6 +215,7 @@ def gallery(bv, hits, cache):
         cards.append(
             dict(
                 id=oid,
+                unknown=not person["outfit_id"],
                 name=person["outfit"],
                 member=person["member"],
                 hits=len(items),
@@ -227,9 +354,16 @@ def process(job, parts, log):
                             raw = proc.stdout.read(size)
                             if len(raw) != size:
                                 raise IOError(f"视频提前结束 P{page} {ticks[i]}s")
-                            people = model.predict(
-                                np.frombuffer(raw, np.uint8).reshape(h, w, 3)
-                            )
+                            image = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+                            people = model.predict(image, include_features=True)
+                            for person in people:
+                                if person["outfit_status"] == "unknown":
+                                    from asoul_vision.tracking import fingerprint
+
+                                    person["signature"] = signature(image, person["box"])
+                                    view = fingerprint(image, person["box"])[1:-1, 1:-1]
+                                    raw_view = np.rint(view * 255).astype("uint8").tobytes()
+                                    person["view"] = base64.b64encode(raw_view).decode("ascii")
                             sec = ticks[i] - offset
                             if people:
                                 jpg = cache / f"{ticks[i]}.jpg"
@@ -270,8 +404,10 @@ def process(job, parts, log):
 
     if stop.is_set():
         return
+    cached_times = {item[0] for items in hits.values() for item in items}
+    hits = grouped_hits(hits, interval)
     cards = gallery(bv, hits, cache)
-    first = {k: [v[0][1], v[0][2]] for k, v in hits.items()}
+    first = {k: [v[0][1], v[0][2]] for k, v in hits.items() if v[0][3]["outfit_id"]}
     write(
         result(job),
         json.dumps(
@@ -279,7 +415,7 @@ def process(job, parts, log):
             ensure_ascii=False,
         ).encode(),
     )
-    for t in {item[0] for items in hits.values() for item in items}:
+    for t in cached_times:
         (cache / f"{t}.jpg").unlink(missing_ok=True)
 
 
@@ -300,8 +436,13 @@ def prepare(job, request):
         video = Path(f"{bv}-{p['cid']}.m4s")
         if not video.exists():
             print("下载", bv, "P", p["page"], flush=True)
-            height = request("video", bv, str(p["cid"]))
-            print("下载完成", bv, p["page"], height, flush=True)
+            info = request("video", bv, str(p["cid"]))
+            p["video"] = info
+            print("下载完成", bv, "P", p["page"], info["quality"],
+                  f"{info['width']}×{info['height']}", info.get("frameRate"), "fps",
+                  info.get("bandwidth"), "bps", flush=True)
+        else:
+            print("复用已有视频，未重新选画质", bv, "P", p["page"], flush=True)
     return parts
 
 

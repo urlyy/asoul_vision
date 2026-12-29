@@ -33,7 +33,9 @@ node <脚本路径> download <BV号> --part 2 --mode audio --out-dir "<目标目
 node <脚本路径> download <BV号> --part 2 --mode subtitle --subtitle <字幕ID> --out-dir "<目标目录>"
 ```
 
-单 P 可省略 `--part`。视频或音频可附加 `--subtitle <字幕ID>`，字幕单独保存为 SRT。视频使用当前会话可用的最高画质，输出不含弹幕。
+单 P 可省略 `--part`。视频或音频可附加 `--subtitle <字幕ID>`，字幕单独保存为 SRT。视频输出不含弹幕。
+
+每个分 P 选择当前会话实际可下载的最高画质档，同档选最高码率，不设分辨率上限。录播抽帧、分段下载等脚本也要复用 [tracks](scripts/bili.mjs) 返回的 `video`，不能另设画质上限。下载失败只重试同一流的备用地址，不自动降档。用 `list` 的视频选项和 `download` 的结果核对 `quality`、`width`、`height`、`frameRate` 和 `bandwidth`。如果片源或账号只提供较低画质，按实际档位说明。
 
 将用户给定的目录解析为相对于其原工作目录的绝对路径，并用 `--out-dir` 传入，含空格或中文的路径按一个参数传递。CLI 会在这个目录下创建单次任务子目录。用户未给路径时，可使用其工作目录下的 `downloads`。
 

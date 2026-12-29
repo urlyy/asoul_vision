@@ -20,8 +20,10 @@ from . import coreml
 from .adaptive import AdaptiveSession, available_commit_mib, device_summary, enable_adaptive
 from .assets import ROOT
 from .data import rgb
+from .open_set import can_show_unknown
 from .pipeline import Pipeline
 from .screen_capture import MonitorCapture
+from .temporal import UNKNOWN_MAX_GAP, distinct_view
 from .tracking import Tracks, fingerprint, iou
 
 MAX_LIVE_CANDIDATES = 12
@@ -33,9 +35,10 @@ class Live:
 
     def __init__(self, pipeline, *, asynchronous=True, temporal=True):
         self.pipeline = pipeline
-        self.pool = ThreadPoolExecutor(max_workers=1) if asynchronous else None
+        self.pool = ThreadPoolExecutor(max_workers=1) if asynchronous and temporal else None
         self.temporal = temporal
         self.future = None
+        self.unknown_sources = {}
         self.last_classification = None
         self.tracks = Tracks()
         self.last_scene = None
@@ -63,6 +66,7 @@ class Live:
 
     def reset(self):
         self.tracks.clear()
+        self.unknown_sources.clear()
         self.last_scene = None
         self.pending_people = []
         self.scene_generation += 1
@@ -89,23 +93,44 @@ class Live:
                 confirmed.append((box, score))
         return detections + confirmed
 
-    def _apply(self, keys, labels, now):
+    def _apply(self, keys, labels, now, *, delayed=False):
         for key, result in zip(keys, labels, strict=True):
             track = self.tracks.recent.get(key)
             if track is None or track.seen_at != now:
                 # The target disappeared or has only an unverified box this frame.
                 continue
             label = dict(result)
+            observed = now
+            if label.get("outfit_status") == "unknown":
+                observed = self.unknown_sources.get(key) if delayed else now
+                if observed is None or not can_show_unknown(track.box) or not 0 <= now - observed <= UNKNOWN_MAX_GAP:
+                    track.outfit_history.clear()
+                    track.label = {}
+                    track.retry = True
+                    continue
             ranked = label.pop("_ranked_outfit", None)
             track.label = (
-                track.outfit_history.apply(label, ranked, now) if self.temporal else label
+                track.outfit_history.apply(label, ranked, observed) if self.temporal else label
             )
             # Recheck once after a new track emerges from an overlap. Identical
             # outfits at different positions remain legal.
-            track.retry = self.temporal and track.retry and track.classified_at == float("-inf")
+            pending = result.get("outfit_status") == "unknown" and not track.label.get("member")
+            track.retry = self.temporal and (pending or (track.retry and track.classified_at == float("-inf")))
             track.classified_at = now
 
-    def _classify(self, keys, boxes, image):
+    @staticmethod
+    def _observation(image, box, previous):
+        if previous is not None:
+            old, signature = previous
+            # A detector can jitter when only the surroundings are moving.
+            # Check the same screen region before counting a recentered crop.
+            if old != box and iou(old, box) >= 0.8 and not distinct_view(
+                fingerprint(image, old)[1:-1, 1:-1], signature
+            ):
+                return None
+        return box, fingerprint(image, box)[1:-1, 1:-1]
+
+    def _classify(self, keys, boxes, image, previous_views):
         crops = [image[y:b, x:r] for x, y, r, b in boxes]
         previous = self.last_classification
         if (
@@ -113,11 +138,20 @@ class Live:
             and boxes == previous[0]
             and all(np.array_equal(crop, saved) for crop, saved in zip(crops, previous[1]))
         ):
-            return keys, previous[2]
-        labels = self.pipeline.classify(image, boxes, include_rank=self.temporal)
-        self.last_classification = None
-        if sum(crop.nbytes for crop in crops) <= 8 * 1024 * 1024:
-            self.last_classification = (boxes, [crop.copy() for crop in crops], labels)
+            labels = previous[2]
+        else:
+            labels = self.pipeline.classify(image, boxes, include_rank=self.temporal)
+            self.last_classification = None
+            if sum(crop.nbytes for crop in crops) <= 8 * 1024 * 1024:
+                self.last_classification = (boxes, [crop.copy() for crop in crops], labels)
+        if self.temporal:
+            # Keep the view that produced the classification, not the newer frame
+            # on which the asynchronous result happens to arrive.
+            labels = [
+                dict(label, _unknown_view=self._observation(image, box, previous_view))
+                if label.get("outfit_status") == "unknown" else label
+                for box, label, previous_view in zip(boxes, labels, previous_views, strict=True)
+            ]
         return keys, labels
 
     def update(self, image, *, timestamp=None):
@@ -138,26 +172,44 @@ class Live:
         boxes = [box for box, _ in detections[:MAX_LIVE_CANDIDATES]]
         weak_boxes = [box for box, _ in weak[: MAX_LIVE_CANDIDATES - len(boxes)]]
         current = self.tracks.update(image, boxes, timestamp=now, weak_boxes=weak_boxes)
+        # A cached or in-flight unknown must not survive loss of a usable view.
+        for key, track in self.tracks.recent.items():
+            if key not in current or current[key].weak or not can_show_unknown(track.box):
+                self.unknown_sources.pop(key, None)
+            elif not track.outfit_history.expired(now):
+                continue
+            if track.outfit_history.pending_member or track.label.get("outfit_status") == "unknown":
+                track.outfit_history.clear()
+                track.label = {}
+                track.retry = True
         if self.future and self.future.done():
             finished, self.future = self.future, None
-            self._apply(*finished.result(), now)
+            self._apply(*finished.result(), now, delayed=True)
+            self.unknown_sources.clear()
         if self.future is None:
             ready = [
                 k
                 for k, t in current.items()
-                if not t.weak and now - t.classified_at > (0.15 if t.retry else 0.45)
+                if not t.weak and (not self.temporal or now - t.classified_at > (0.15 if t.retry else 0.45))
             ]
             keys = sorted(ready, key=lambda k: current[k].classified_at)[:MAX_LIVE_RESULTS]
+            if not self.temporal:
+                for track in current.values():
+                    track.label = {}
             if keys:
                 batch = [current[k].box for k in keys]
+                views = [current[k].outfit_history.last_view for k in keys]
                 if self.pool is None:
-                    self._apply(*self._classify(keys, batch, image), now)
+                    self._apply(*self._classify(keys, batch, image, views), now)
                 else:
-                    self.future = self.pool.submit(self._classify, keys, batch, image)
+                    self.unknown_sources = {k: now for k in keys if can_show_unknown(current[k].box)}
+                    self.future = self.pool.submit(self._classify, keys, batch, image, views)
         return [
             dict(t.label, box=list(map(int, t.box)), track_id=k)
             for k, t in current.items()
-            if t.label.get("outfit_id")
+            if t.label.get("outfit_id") or (
+                t.label.get("outfit_status") == "unknown" and t.label.get("member") and not t.weak
+            )
         ][:MAX_LIVE_RESULTS]
 
     def close(self):

@@ -125,6 +125,7 @@ def merge(args):
     flags = read(STATE) if STATE.exists() else {}
     new = []
     pending = []
+    deferred = []
     for job in jobs():
         bv = job["bvid"]
         if bv in known:
@@ -135,11 +136,17 @@ def merge(args):
         row = read(result(job))
         if row["bvid"] != bv:
             raise ValueError(bv)
-        if any(
-            flags.get(bv + "/" + c["id"], {}).get("status") not in (1, 2)
+        unresolved = [
+            c
             for c in row["cards"]
-        ):
-            pending.append(bv)
+            if flags.get(bv + "/" + c["id"], {}).get("status") not in (1, 2)
+        ]
+        if unresolved:
+            # Defer the entire recording. An imported BV is skipped on later merges.
+            if args.defer_unknown and all(c.get("unknown") for c in unresolved):
+                deferred.append(bv)
+            else:
+                pending.append(bv)
             continue
         outfits = positions([row], flags).get(bv)
         if outfits:
@@ -161,6 +168,8 @@ def merge(args):
         sum(len(j["outfits"]) for j in new),
         "未完成",
         pending,
+        "暂缓整场入库",
+        deferred,
     )
     if pending and args.apply:
         raise SystemExit("请先完成本批审核或明确从批次排除例外项")
@@ -233,7 +242,8 @@ def main():
         "--pages", type=int, choices=range(1, 6), default=2
     )
     sub.add_parser("filter", help="按最新词表重筛当前批次")
-    run = sub.add_parser("process", help="下载并识别；重跑续接本批")
+    run = sub.add_parser("process", help="按当前会话最高画质下载并识别，重跑续接本批",
+                         description="逐分 P 下载当前会话最高画质的纯视频流，同档优先高码率。重跑复用已有视频和断点。")
     run.add_argument(
         "--downloads",
         type=int,
@@ -246,9 +256,9 @@ def main():
     )
     run.add_argument("--gpu-lib", type=Path, help="可选，桌面版GPU环境的site-packages")
     sub.add_parser("review", help="打开本机审核网页")
-    sub.add_parser("merge", help="默认预检；--apply 写入、更新字体并建站").add_argument(
-        "--apply", action="store_true"
-    )
+    merge_cmd = sub.add_parser("merge", help="默认预检；--apply 写入、更新字体并建站")
+    merge_cmd.add_argument("--apply", action="store_true")
+    merge_cmd.add_argument("--defer-unknown", action="store_true", help="仅剩未知款待审时暂缓该场录播")
     sub.add_parser("fonts", help="单独更新字体并建站")
     args = parser.parse_args()
     if args.cmd == "fonts":

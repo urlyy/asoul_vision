@@ -6,7 +6,7 @@ from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -19,17 +19,54 @@ from asoul_vision.assets import (
     write_manifest,
 )
 from asoul_vision.training.cli import main, parser
-from asoul_vision.training.measure import differences
+from asoul_vision.training.measure import differences, evaluate
 from asoul_vision.training.outfit.data import read_splits
 from asoul_vision.training.outfit.fit_review import external_images, guarded_threshold
 from asoul_vision.training.person.samples import Examples
-from asoul_vision.training.workflow import sample_digest, stages
+from asoul_vision.training.workflow import check_initial_outfits, held_out_digest, sample_digest, stages
 
 
 class WorkflowTests(TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(redirect_stdout(StringIO()))
+
+    def test_warm_start_allows_training_additions_only(self):
+        rows = [dict(split="test", id="a"), dict(split="train", id="b"), dict(split="val", id="c")]
+        signature = held_out_digest(rows, set())
+        completed = {}
+        for stage, folder in (("base", "B"), ("large", "L")):
+            path = self.root / folder / "best.pt"
+            path.parent.mkdir()
+            path.write_bytes(stage.encode())
+            completed[stage] = {str(path): digest(path)}
+        write_json(self.root / "run.json", dict(config=dict(inputs={}), completed=completed))
+        write_json(self.root / "held-out.json", dict(digest=signature, inputs={}))
+        check_initial_outfits(self.root, held_out_digest(rows + [dict(split="train", id="d")], set()))
+        with self.assertRaisesRegex(ValueError, "excluded"):
+            check_initial_outfits(self.root, held_out_digest(rows, {"b"}))
+        rows[1]["split"] = "test"
+        with self.assertRaises(ValueError):
+            check_initial_outfits(self.root, held_out_digest(rows, set()))
+        path.write_bytes(b"other")
+        with self.assertRaises(ValueError):
+            check_initial_outfits(self.root, signature)
+
+    def test_partial_frames_are_scored_on_reviewed_boxes_only(self):
+        box = [1, 2, 5, 6]
+        person = dict(box=box, member="bella", outfit_id="coat")
+        partial = dict(split="test", image="part.png", annotation_scope="outfit_cards", people=[person])
+        data = Mock(rows={"a": partial, "b": dict(partial, split="train")})
+        data.full_frames.return_value = []
+        pipe = Mock()
+        pipe.classify.return_value = [person]
+        args = Mock(dataset=self.root, split="test", clips=None, external=None, camera=False)
+        with patch("asoul_vision.training.person.samples.Examples", return_value=data), \
+                patch("asoul_vision.training.evaluate_catalog_pipeline.rgb", return_value="pixels"):
+            result = evaluate(args, pipe)
+        self.assertEqual(result, {"test_cards": {"frames": 1, "annotated": 1, "pair_correct": 1}})
+        pipe.classify.assert_called_once_with("pixels", [box])
+        pipe.predict.assert_not_called()
 
     def test_dry_run_never_writes_a_candidate_or_starts_a_worker(self):
         output = self.root / "run"
@@ -40,6 +77,14 @@ class WorkflowTests(TestCase):
         self.assertFalse(output.exists())
         with self.assertRaisesRegex(ValueError, "both"):
             main([*args, "--initial-n", "n.pt"])
+
+    def test_fine_tuning_reuses_the_matching_outfit_checkpoint(self):
+        args = parser().parse_args(["train", "--base-backbone", "b", "--large-backbone", "l",
+                                    "--output", "run", "--initial-outfits", "previous", "--epochs", "3"])
+        plan = list(stages(args))
+        for step, size in zip(plan[:2], ("B", "L"), strict=True):
+            self.assertEqual(step.argv[step.argv.index("--initial") + 1], Path("previous") / size / "best.pt")
+        self.assertNotIn("--initial", plan[2].argv)
 
     def test_readout_uses_new_detector_and_both_final_pairs_are_calibrated(self):
         argv = [

@@ -28,7 +28,10 @@ const $=s=>document.querySelector(s),main=$('main'),dlg=$('dialog')
 let d,all=[],mode=0,pos=0,busy=false,undo=null
 function el(p,t,text='',cls=''){let e=document.createElement(t);e.className=cls;e.textContent=text;p.append(e);return e}
 function button(p,t,fn,cls=''){let b=el(p,'button',t,cls);b.onclick=fn;return b}
-function label(id){let x=d.catalog[id];return x?d.members[x.member]+' · '+x.name:id}
+function label(id){
+ if(id.startsWith('unknown-'))return d.members[id.split('-')[1]]+' · 未知'
+ let x=d.catalog[id];return x?d.members[x.member]+' · '+x.name:id
+}
 function value(a){return {first:0,status:0,id:a.c.id,...d.flags[a.key]}}
 function note(t){let m=$('#msg');m.textContent=t;if(undo)button(m,'撤销上一步',()=>save(undo.a,undo.old,true))}
 async function save(a,next,back=false){
@@ -43,7 +46,7 @@ async function save(a,next,back=false){
  draw();note((back?'已撤销':next.first!==old.first?'已更新网站首图':next.status===2?'已删除':next.status===1?'已确认':'已移回待审核')+'　'+label(next.id)+' · '+a.v.bvid)
  }catch{note('保存失败，请检查审核服务后重试')}finally{busy=false}
 }
-function list(){return all.filter(a=>value(a).status===mode)}
+function list(){return all.filter(a=>mode===5?a.c.unknown&&value(a).status===0:value(a).status===mode)}
 function draw(){
  const cnt=[0,0,0];for(let a of all)cnt[value(a).status]++
  const empty=d.rows.filter(v=>!v.cards.length)
@@ -51,8 +54,10 @@ function draw(){
  $('#bar').max=all.length||1;$('#bar').value=cnt[1]+cnt[2]
  let tabs=$('#tabs');tabs.replaceChildren()
  ;['待审核','已确认','已删除','未识别','未完成'].forEach((t,i)=>button(tabs,t+' '+[...cnt,empty.length,d.missing.length][i],()=>{if(!busy){mode=i;pos=0;draw()}},i===mode?'on':''))
+ const pendingUnknown=all.filter(a=>a.c.unknown&&value(a).status===0).length
+ if(pendingUnknown||mode===5)button(tabs,'疑似新款 '+pendingUnknown,()=>{if(!busy){mode=5;pos=0;draw()}},mode===5?'on':'')
  main.replaceChildren();let box=el(main,'article')
- if(mode>=3){
+ if(mode===3||mode===4){
    el(box,'p',mode===3?'未识别到人物和衣款的录播不会入库。':'处理中或需重试的录播，刷新页面查看最新进度。')
    for(let v of (mode===3?empty:d.missing))el(box,'div',v.bvid+'　'+v.title,'line')
    return
@@ -68,7 +73,9 @@ function draw(){
  button(r,'下一条 ›',()=>{pos++;draw()}).disabled=pos===arr.length-1
  el(box,'h2',v.title).title=v.title
  let title=el(box,'div','','row');title.style.marginBottom='14px'
- let name=el(title,'strong',label(val.id));el(title,'small','原识别　'+label(c.id)+'  '+c.id)
+ let name=el(title,'strong',label(val.id))
+ if(!c.unknown||val.id!==c.id)el(title,'small','原识别　'+label(c.id))
+ if(c.unknown&&!val.status)el(title,'small','请核对框内人物。新款可留待审核，入库时可暂缓整场录播。')
  let grid=el(box,'div','','grid')
  function shift(first){
    const draft=$('#pick')?.value
@@ -86,9 +93,18 @@ function draw(){
  link.rel='noopener noreferrer'
  link.title='在B站播放 '+stamp
  im.alt=f.label+'截图，'+link.title
+ if(c.unknown&&f.box)im.onload=()=>{
+   const [x,y,r,b]=f.box
+   const mark=el(link,'span','')
+   link.style.position='relative'
+   link.style.aspectRatio=im.naturalWidth+'/'+im.naturalHeight
+   Object.assign(mark.style,{position:'absolute',pointerEvents:'none',border:'2px solid #46ffcf',
+     left:100*x/im.naturalWidth+'%',top:100*y/im.naturalHeight+'%',
+     width:100*(r-x)/im.naturalWidth+'%',height:100*(b-y)/im.naturalHeight+'%'})
+ }
  im.src='/'+f.image
  const tools=el(fig,'div','','row')
- el(tools,'small',stamp+' ↗')
+ el(tools,'small',(c.unknown?f.label+' · ':'')+stamp+' ↗')
  button(tools,'放大',()=>{dlg.querySelector('img').src=im.src;dlg.showModal()},'push')
  const caption=el(fig,'figcaption','', 'row')
  if(i===0){
@@ -103,10 +119,14 @@ function draw(){
  el(controls,'span','改为')
  let member=el(controls,'select'),pick=el(controls,'select');pick.id='pick'
  for(let [id,n] of Object.entries(d.members))member.add(new Option(n,id))
- member.value=d.catalog[val.id].member
- const taken=new Set(all.filter(o=>o!==a&&o.v===v&&value(o).status!==2).map(o=>value(o).id))
+ member.value=d.catalog[val.id]?.member||c.member
+ const other=all.filter(o=>o!==a&&o.v===v&&value(o).status!==2)
+ const taken=new Set(other.map(o=>value(o).id))
+ const blocked=new Set(c.unknown?[]:other.filter(o=>!o.c.unknown).map(o=>value(o).id))
+ const mergeHint=el(controls,'small','')
  function preview(){
-   ok.disabled=!pick.value||taken.has(pick.value)
+   ok.disabled=!pick.value||blocked.has(pick.value)
+   mergeHint.textContent=pick.value&&taken.has(pick.value)?'同款会合并，保留最早确认的位置。':''
    name.textContent=label(pick.value||val.id)
  }
  function choices(){
@@ -117,12 +137,12 @@ function draw(){
    pick.replaceChildren()
    for(const [id,o] of options){
      const option=new Option((taken.has(id)?'【已有】':'')+o.name+' · '+id,id)
-     option.disabled=taken.has(id)
+     option.disabled=blocked.has(id)
      pick.add(option)
    }
-   if(member.value===d.catalog[val.id].member&&!taken.has(val.id))pick.value=val.id
+   if(member.value===d.catalog[val.id]?.member&&!blocked.has(val.id))pick.value=val.id
    else {
-     const empty=new Option(options.some(([id])=>!taken.has(id))?'请选择衣款':'该成员衣款均已有','')
+     const empty=new Option(options.some(([id])=>!blocked.has(id))?'请选择衣款':'该成员衣款均已有','')
      empty.disabled=true
      pick.prepend(empty)
      pick.value=''

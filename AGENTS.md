@@ -23,5 +23,6 @@
 
 - 先读 [开发导航](docs/spec.md)。从根目录运行 `uv run asoul --help`。标注台用 `uv run --group annotation asoul annotate`，日常检查见 [训练](docs/training.md) 与 [发布](docs/release.md)。
 - 服装名只改 `catalog/outfits.json` 或在标注台编辑，禁止在 UI、训练或网站另建名称表。模型和清单按 ID 对齐。
-- `dataset/` 独立本地管理。训练前核对 `asoul dataset sync --dry-run` 和 `asoul dataset check`。所有通过的标注都同步，独立校准可用 `asoul dataset compose`。
+- `dataset/` 独立本地管理。标注台只负责导入和审核。用户要求准备数据或训练时，由 Agent 执行 `asoul dataset sync --dry-run`，核对新增、移除、各款分布和近重复隔离，随后运行 `asoul dataset sync` 和 `asoul dataset check`。所有通过的标注都同步。仅要求检查时只做预检。准备数据不会自动启动训练。
+- 新画面按衣款自动划分，保留旧图的冻结划分。检查训练、验证、测试覆盖，报告独立画面不足的衣款。历史补划分前备份清单，曾用于训练的图片不能证明原模型的泛化能力。局部标注只评已标注人物，和整帧成绩分开报告。独立校准可用 `asoul dataset compose`。
 - 录播素材保存在仓库外，不纳入安装包或公开页面。下载前如有 `.private/AGENTS.local.md`，请先查看本机设置。

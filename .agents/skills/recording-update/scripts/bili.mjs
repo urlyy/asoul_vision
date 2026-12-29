@@ -1,4 +1,4 @@
-import {connect,getVideo,saveTrack} from '../../bili-download/scripts/bili.mjs'
+import {connect,getVideo,saveTrack,tracks} from '../../bili-download/scripts/bili.mjs'
 import {readFile,rename,rm} from 'node:fs/promises'
 import {setTimeout as sleep} from 'node:timers/promises'
 
@@ -56,16 +56,14 @@ async function request([action,bvid,cid]){
   if(action==='parts') return (await getVideo(client,bvid)).parts
   if(action!=='video'||!/^BV\w{10}$/.test(bvid)||!/^\d+$/.test(cid)) throw Error('参数错误')
   if(!uid) throw Error('请先通过 bili-download 登录')
-  const {dash}=await client.video.playurl({bvid,cid:Number(cid),qn:64,fnval:16|4048})
-  const video=dash?.video?.filter(v=>v.height>0 && v.height<=720 && (v.baseUrl||v.base_url))
-    .sort((a,b)=>b.height-a.height||a.bandwidth-b.bandwidth)[0]
-  if(!video) throw Error('没有可用的720P或更低画质视频流')
+  const {video,videoInfo}=await tracks(client,bvid,Number(cid))
+  if(!video) throw Error('当前会话没有可下载的 DASH 视频流')
   const name=bvid+'-'+cid+'.m4s'
   try {
     await saveTrack(video,name+'.part',bvid,signal)
     await rename(name+'.part',name)
   } finally {await rm(name+'.part',{force:true})}
-  return video.height
+  return videoInfo
 }
 
 async function main() {

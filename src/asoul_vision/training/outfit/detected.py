@@ -77,6 +77,9 @@ def fit(args):
     torch.manual_seed(args.seed)
     device = torch.device(args.device)
     train, val = read_splits(args.dataset, args.selection)
+    training = args.checkpoint.parent / "training.json"
+    if training.exists() and json.loads(training.read_text("utf8"))["selection_sha256"] != digest(args.selection):
+        raise ValueError("The data selection changed during training. Start a new run before fitting the readout.")
     ck = torch.load(args.checkpoint, weights_only=True, map_location="cpu")
     if ck["backbone_sha256"] != digest(args.backbone / "model.safetensors") or ck["config_sha256"] != digest(
         args.backbone / "config.json"

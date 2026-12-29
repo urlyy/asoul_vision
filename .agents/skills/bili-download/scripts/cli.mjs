@@ -12,7 +12,7 @@ bili-download list BV号 [--part 分P]
 bili-download download BV号 [--part 分P] --mode video|audio|subtitle [--subtitle 字幕ID或语言] [--out-dir 目录] [--ffmpeg 路径]
 
 list 列出分 P，指定分 P 后检查可用画质、音频和字幕。单 P 视频自动检查。
-download 总是选当前可用的最高画质或音质。video 和 audio 均可用 --subtitle 附带字幕。
+download 选当前会话可用的最高画质档，同档优先高码率。video 和 audio 均可用 --subtitle 附带字幕。
 字幕模式需要指定 --subtitle，下载目录默认为 ./downloads。`;
 
 const options = {
@@ -93,7 +93,7 @@ async function listPart(client, uid, bvid, part) {
   ]);
   const results = media.value;
   const choices = [];
-  if (results?.video) choices.push({ mode: 'video', quality: results.quality });
+  if (results?.video) choices.push({ mode: 'video', ...results.videoInfo });
   if (results?.audio) choices.push({ mode: 'audio', qualityId: results.audio.id });
   for (const { id, language, label } of captions.value ?? []) {
     choices.push({ mode: 'subtitle', id, language, label });
@@ -167,7 +167,7 @@ async function download(client, uid, bvid, part, values, signal) {
     signal.throwIfAborted();
     const destination = join(root, `${bvid}-P${part.page}-${randomUUID()}`);
     await rename(work, destination);
-    return { bvid, part: part.page, mode, quality: mode === 'video' ? media.quality : undefined,
+    return { bvid, part: part.page, mode, ...(mode === 'video' && media.videoInfo),
       subtitle: caption ? { id: caption.id, language: caption.language } : undefined,
       files: files.map(file => join(destination, file)) };
   } finally {

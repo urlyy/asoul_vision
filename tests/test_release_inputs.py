@@ -35,6 +35,30 @@ class ReleaseInputTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 release.check_size(folder, app)
 
+    def test_release_checks_members_order_and_full_open_set_outputs(self):
+        outfits = {"a": {"member": "bella"}, "b": {"member": "diana"}}
+        pairs = [["bella", "a"], ["diana", "b"]]
+        main = dict(pairs=json.dumps(pairs), open_set="{}", portrait_check="v1")
+        shapes = [[2], [177], [1536]]
+        review = ({"pairs": main["pairs"]}, [[2]])
+        with patch("asoul_vision.open_set.OpenSet") as policy, patch.object(
+            release, "classifier_interface"
+        ) as read:
+            policy.return_value.evidence_width = 177
+            read.side_effect = [(main, shapes), review, review]
+            release.check_classifiers(self.source, outfits)
+            self.assertEqual([call.args[0].name for call in read.call_args_list], list(CLASSIFIERS))
+            for bad, reason in (
+                ([(dict(main, pairs=json.dumps([pairs[0], pairs[0]])), shapes)], "catalog"),
+                ([(dict(pairs=main["pairs"], open_set="{}"), shapes)], "portrait"),
+                ([(main, [[2], [152], [1536]])], "shapes"),
+                ([(main, shapes), (dict(pairs=json.dumps(pairs[::-1])), [[2]])], "order"),
+                ([(main, shapes), review, (review[0], [[1]])], "width"),
+            ):
+                with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
+                    read.side_effect = bad
+                    release.check_classifiers(self.source, outfits)
+
     def test_pins_are_the_only_model_inputs(self):
         self.assertEqual(set(read_manifest(release.MODELS)), set(RESOURCES))
         for name in ("dataset.zip", "labels.sqlite3", "archive.7z", "sample.png", "../dataset/data", "sam.onnx"):

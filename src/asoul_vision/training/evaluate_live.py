@@ -51,6 +51,8 @@ def score(people, shown):
 
 
 def replay(pipeline, row, *, stride=1, lag=False, temporal=True):
+    if lag and not temporal:
+        raise ValueError("Frame-only prediction is synchronous and cannot simulate a delayed result")
     anchors = {a["frame"]: a["people"] for a in row["anchors"]}
     if not anchors or min(anchors) < 0 or len(anchors) != len(row["anchors"]) or stride < 1:
         raise ValueError("Use unique non-negative anchor frames and positive stride")

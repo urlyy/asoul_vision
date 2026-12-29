@@ -23,6 +23,8 @@ def parser():
     )
     train.add_argument("--base-backbone", type=Path, required=True, help="DINOv3 ViT-B/16 directory")
     train.add_argument("--large-backbone", type=Path, required=True, help="DINOv3 ViT-L/16 directory")
+    train.add_argument("--initial-outfits", type=Path,
+                       help="B/L run to fine-tune after adding training examples with unchanged class IDs")
     train.add_argument(
         "--external", type=Path, nargs="+", default=[], help="Reviewed train-side negative manifests"
     )

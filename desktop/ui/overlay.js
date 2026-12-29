@@ -25,7 +25,7 @@ function render({ width, height, people }) {
     const [name, color] = members[person.member];
     draw.globalAlpha = person.opacity;
     const [x, y, right, bottom] = person.box;
-    const label = `${name} · ${person.outfit || '衣服未知'}`;
+    const label = `${name} · ${person.outfit || '未知'}`;
     draw.lineWidth = 2.5 * scale;
     draw.strokeStyle = color;
     draw.strokeRect(x, y, right - x, bottom - y);
@@ -71,6 +71,23 @@ function followBox(box, target, elapsed, scale) {
 }
 
 const missingMs = 120;
+
+function startBox(previous, person) {
+  if (previous?.person.member !== person.member) return person.box;
+  // Compare successive measurements, since smoothing a resize can leave
+  // the painted edges on opposite sides of a moving target.
+  const box = previous.box.slice();
+  const threshold = 6 * (window.devicePixelRatio || 1);
+  for (const axis of [0, 1]) {
+    const near = person.box[axis] - previous.person.box[axis];
+    const far = person.box[axis + 2] - previous.person.box[axis + 2];
+    if (near * far > 0 && Math.min(Math.abs(near), Math.abs(far)) >= threshold) {
+      box[axis] = person.box[axis];
+      box[axis + 2] = person.box[axis + 2];
+    }
+  }
+  return box;
+}
 
 function nearbyTrack(person, now) {
   const [x, y, right, bottom] = person.box;
@@ -128,19 +145,30 @@ await window.__TAURI__.event.listen('recognition-frame', ({ payload }) => {
   const next = new Map();
   const waiting = new Map();
   const replaced = new Set();
+  const visible = new Set(payload.people.map(person => person.track_id));
+  const neighbors = new Map();
+  for (const person of payload.people) {
+    if (!tracks.has(person.track_id) && person.box?.length === 4) {
+      neighbors.set(person.track_id, nearbyTrack(person, now));
+    }
+  }
   for (const person of payload.people) {
     if (!Object.hasOwn(members, person.member) || person.box?.length !== 4) continue;
     const previous = tracks.get(person.track_id);
     if (!previous) {
-      const neighbor = nearbyTrack(person, now);
-      if (neighbor !== null && pending.get(person.track_id) !== neighbor) {
+      const neighbor = neighbors.get(person.track_id);
+      // An unchanged label with a unique replacement can move immediately.
+      // Never retire a neighbor that still has its own detection.
+      const sameOutfit = neighbor !== null && !visible.has(neighbor) && person.outfit_id &&
+        tracks.get(neighbor).person.outfit_id === person.outfit_id &&
+        [...neighbors.values()].filter(id => id === neighbor).length === 1;
+      if (neighbor !== null && !sameOutfit && pending.get(person.track_id) !== neighbor) {
         waiting.set(person.track_id, neighbor);
         continue;
       }
-      if (neighbor !== null) replaced.add(neighbor);
+      if (neighbor !== null && !visible.has(neighbor)) replaced.add(neighbor);
     }
-    const box = previous?.person.member === person.member ? previous.box : person.box;
-    next.set(person.track_id, { person, box });
+    next.set(person.track_id, { person, box: startBox(previous, person) });
   }
   // Give visible results priority when the overlay is already at capacity.
   for (const [id, track] of tracks) {
