@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-# GitHub Pages runs this file directly without installing the inference stack.
+# Cloudflare Pages runs this file directly without installing the inference stack.
 ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT / "src"))
