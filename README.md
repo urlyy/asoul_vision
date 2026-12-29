@@ -58,7 +58,7 @@ Windows 的 Full 和 Lite 版都支持修改衣款名。退出应用，在 `asou
 
 支持 Apple Silicon Mac（macOS 14 及以上）。应用内置 Python、推理依赖和模型，首次启动也可离线使用。也可以[从源码构建](docs/release.md#macos-本地构建)。
 
-1. 在[下载页](https://github.com/urlyy/asoul_vision/releases/latest)选择文件名以 `full_macos_arm64.zip` 结尾的压缩包。解压后将 `asoul_vision.app` 拖到「应用程序」，双击打开。
+1. 在[下载页](https://github.com/urlyy/asoul_vision/releases/latest)选择文件名以 `full_macos_arm64.zip` 结尾的压缩包。Mac 版单独构建，如果最新版本还没有此附件，可在[发布列表](https://github.com/urlyy/asoul_vision/releases)查找最近提供 Mac 版的版本。解压后将 `asoul_vision.app` 拖到「应用程序」，双击打开。
 2. Mac 版使用临时签名，未经 Apple 公证。若系统提示无法验证开发者，确认下载来源可信且文件未被改动后，打开「系统设置 → 隐私与安全性」，向下滚动，点「仍要打开」，再点「打开」。若提示文件已损坏或含恶意软件，请停止安装。详见 [Apple 的打开说明](https://support.apple.com/zh-cn/102445)。
 3. 点「开启识别」，按提示允许录制屏幕，选择「退出并重新打开」。授权后默认识别主显示器，可在窗口中切换显示器或停止识别。
 

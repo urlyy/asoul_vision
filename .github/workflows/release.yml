@@ -9,31 +9,48 @@ on:
         required: true
         type: string
       publish:
-        description: Publish both platforms to GitHub Releases after verification
+        description: Publish Windows or append the verified Mac archive to this release
         type: boolean
         default: false
+      platform:
+        description: Build both, Windows only, or macOS only for a later upload
+        type: choice
+        options: [both, windows, macos]
+        default: both
 
 permissions:
   contents: read
-concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   PYTHONUTF8: '1'
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', inputs.tag) }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - id: version
+        run: |
+          python -c "import os; from tools.release_inputs import version_tag; assert version_tag() == os.environ['RELEASE_TAG']"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: source
+    if: github.event_name == 'push' || inputs.platform != 'macos'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.commit }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - uses: actions/setup-node@v4
@@ -52,7 +69,6 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install 1.92.0 --profile minimal
       - name: Build Windows Full and Lite
-        if: runner.os == 'Windows'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -64,8 +80,41 @@ jobs:
           elseif ($env:PUBLISH -eq 'true') { throw 'Publishing requires the updater signing key' }
           else { Write-Warning 'No signing key. Building unsigned test installers only.' }
           uv run --no-sync python tools/release_inputs.py $env:RELEASE_TAG --build both @options
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.RELEASE_TAG }}-Windows
+          path: dist/release/${{ env.RELEASE_TAG }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  macos:
+    needs: source
+    if: github.event_name == 'push' || inputs.platform != 'windows'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: uv sync --locked
+      - name: Check version and run tests without training data
+        shell: bash
+        env:
+          ZV_CPU: '1'
+        run: |
+          uv run --no-sync python -c "import os; from tools.release_inputs import version_tag; assert version_tag() == os.environ['RELEASE_TAG']"
+          uv run --no-sync python -m unittest discover -s tests -v
+      - name: Fetch verified ModelScope files
+        run: uv run --no-sync python tools/modelscope_models.py --download
+      - name: Install Rust
+        run: rustup toolchain install 1.92.0 --profile minimal
       - name: Build and verify Apple Silicon Full
-        if: runner.os == 'macOS'
         shell: bash
         env:
           MACOSX_DEPLOYMENT_TARGET: '14.0'
@@ -84,32 +133,69 @@ jobs:
           test "$(stat -f%z "$archive")" -lt 2147483648
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.RELEASE_TAG }}-${{ runner.os }}
+          name: ${{ env.RELEASE_TAG }}-macOS
           path: dist/release/${{ env.RELEASE_TAG }}/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
-  publish:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: build
+  publish-windows:
+    needs: [source, windows]
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.ref == 'refs/heads/main' && needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: release-write-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
     steps:
+      # Use the dispatch revision for publishing tools, even for an older release tag.
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ inputs.tag }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: ${{ env.RELEASE_TAG }}-*
-          merge-multiple: true
+          name: ${{ env.RELEASE_TAG }}-Windows
           path: dist/release/${{ env.RELEASE_TAG }}
-      - name: Verify both platforms and publish
+      - name: Publish signed Windows editions
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python tools/release_inputs.py "$RELEASE_TAG" --publish
+          BUILD_COMMIT: ${{ needs.source.outputs.commit }}
+        run: python tools/release_inputs.py "$RELEASE_TAG" --publish-windows --commit "$BUILD_COMMIT"
+
+  attach-macos:
+    needs: [source, macos, publish-windows]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.publish &&
+      github.ref == 'refs/heads/main' && needs.macos.result == 'success' &&
+      (needs.publish-windows.result == 'success' || inputs.platform == 'macos')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-write-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      # Use the dispatch revision for publishing tools, even for an older release tag.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.RELEASE_TAG }}-macOS
+          path: dist/release/${{ env.RELEASE_TAG }}
+      - name: Append verified Mac archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_COMMIT: ${{ needs.source.outputs.commit }}
+        run: python tools/release_inputs.py "$RELEASE_TAG" --attach-macos --commit "$BUILD_COMMIT"

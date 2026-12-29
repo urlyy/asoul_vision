@@ -82,6 +82,15 @@ NSIS 固实压缩先收集输入，程序与运行文件的大小会在打包前
 1. 确认本地应用、两种安装包和模型回归结果。同步 `pyproject.toml`、`uv.lock`、`desktop/Cargo.toml`、`desktop/Cargo.lock`、`desktop/tauri.conf.json` 中的版本。检查 `models/manifest.json` 和共享服装目录。
 2. 按[魔搭分发流程](modelscope.md)预览、核对分发授权，再上传当前版本的六份模型文件和清单。用干净目录从公开版本下载并校验。不能覆盖已发布版本的内容。
 3. 依照 [协作说明](../AGENTS.md)核对远端差异、待发布源码和标签。仅在用户明确授权后提交、推送和建立同名版本标签。
-4. 推送形如 `v1.0.0` 的标签会触发 [Desktop release](../.github/workflows/release.yml)。工作流核对标签和项目版本，从魔搭下载并校验匹配的模型，并行构建 Windows x64 Full、Lite 和 macOS Apple Silicon Full。在本次运行的 Artifacts 中下载测试包，保留 7 天。推送标签不会自动公开 Release。
-5. Windows 使用仓库密钥 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 生成更新签名。未配置私钥时仅构建未签名测试包。Mac 的 ZIP 包保留完整的 `.app`，使用临时签名，不含 Developer ID 签名或 Apple 公证。请在真实 Mac 上检查下载、首次启动和录屏授权。
-6. 正式发布需另行授权。在 Actions 手动运行 Desktop release，输入已有标签并勾选 `publish`。工作流会重新构建两端，使用 Windows 更新签名，核验草稿后公开发布。GitHub Release 仅包含两个 Windows 安装包、两个对应的 `.sig`、两份 Windows 更新 JSON、一个 Mac Full ZIP 和 `SHA256SUMS.txt`。缺少任一平台的构建结果或 Windows 更新签名、附件不符或版本已发布都会中止发布。
+4. 推送形如 `v2.0.0` 的标签会触发 [Desktop release](../.github/workflows/release.yml)。工作流先确定标签对应的提交，两个平台从该提交构建，各自下载并校验魔搭文件。标签触发的测试包保留 7 天，只有手动发布任务才会公开 Release。
+5. 获得发布授权后，在 Actions 中从 `main` 运行 Desktop release，填写标签，选择下表中的平台并勾选 `publish`。不勾选时只构建并保存测试包。Windows 签名使用仓库密钥 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。缺少私钥时可以构建未签名测试包，无法发布 Windows 版。
+
+| `platform` | 启用发布后的行为 |
+| --- | --- |
+| `both`（默认） | 两个平台并行构建。Windows 验证通过即发布，macOS 就绪后追加。 |
+| `windows` | 只构建和发布 Windows Full、Lite。 |
+| `macos` | 只构建 Mac Full，向同一标签已公开的 Windows 版本补发。 |
+
+Windows 首发共七个附件，包括两个安装包、两个对应的 `.sig`、两份更新 JSON 和 `SHA256SUMS.txt`。发布前检查草稿、附件名称、大小及摘要。Windows 发布成功后，macOS 排队或失败不会撤回已发布的版本。请单独查看 `publish-windows` 的结果。
+
+Mac 补发先核对标签提交、正式 Release 和六份 Windows 文件的摘要，再追加经过签名验证的 Apple Silicon ZIP，更新 `SHA256SUMS.txt`。同名 ZIP 摘要不一致时停止。若上传 ZIP 后更新校验文件失败，可重跑原任务中的 `attach-macos`，复用原 ZIP。补发保留 Windows 安装包、签名和两份更新清单，也不切换最新版。Mac 使用临时签名，未经 Apple 公证。请在真实 Mac 上检查下载、首次启动和录屏授权。
